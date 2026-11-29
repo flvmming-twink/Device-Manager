@@ -19,6 +19,7 @@ import ru.misis.devicemanager.R
 import ru.misis.devicemanager.data.Device
 import ru.misis.devicemanager.data.DeviceHistory
 import ru.misis.devicemanager.data.DeviceStatus
+import ru.misis.devicemanager.data.RepairStage
 import java.text.DateFormat
 import java.util.Date
 
@@ -26,14 +27,20 @@ class DeviceDetailsActivity : DeviceActivity() {
     private val repository by lazy { (application as DeviceManagerApplication).repository }
     private var device: Device? = null
     private val editResult = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { load() }
+    private val repairResult = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { load() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_device_detail)
         findViewById<MaterialToolbar>(R.id.deviceDetailToolbar).setNavigationOnClickListener { finish() }
+        findViewById<View>(R.id.deviceDetailEdit).isVisible = (application as DeviceManagerApplication).canEditActiveWorkspace()
         findViewById<View>(R.id.deviceDetailEdit).setOnClickListener {
             device?.let { editResult.launch(Intent(this, DeviceEditorActivity::class.java)
                 .putExtra(DeviceEditorActivity.EXTRA_ID, it.id)) }
+        }
+        findViewById<View>(R.id.deviceDetailRepair).setOnClickListener {
+            device?.let { repairResult.launch(Intent(this, RepairWorkflowActivity::class.java)
+                .putExtra(RepairWorkflowActivity.EXTRA_DEVICE_ID, it.id)) }
         }
         findViewById<View>(R.id.deviceDetailHistory).setOnClickListener {
             device?.let { startActivity(Intent(this, DeviceHistoryActivity::class.java)
@@ -41,6 +48,9 @@ class DeviceDetailsActivity : DeviceActivity() {
         }
         findViewById<View>(R.id.deviceDetailQr).setOnClickListener {
             device?.let { startActivity(Intent(this, QrActivity::class.java).putExtra(QrActivity.EXTRA_ID, it.id)) }
+        }
+        (application as DeviceManagerApplication).cloudSync.state.observe(this) {
+            findViewById<View>(R.id.deviceDetailEdit).isVisible = (application as DeviceManagerApplication).canEditActiveWorkspace()
         }
         load()
     }
@@ -62,6 +72,12 @@ class DeviceDetailsActivity : DeviceActivity() {
     private fun bind(record: Device) {
         findViewById<TextView>(R.id.deviceDetailName).text = record.name
         findViewById<TextView>(R.id.deviceDetailInventory).text = getString(R.string.inventory_number_card, record.inventoryNumber)
+        val hasOpenRepair = record.repairStage !in setOf(RepairStage.NONE, RepairStage.COMPLETED, RepairStage.CANCELLED)
+        val canEdit = (application as DeviceManagerApplication).canEditActiveWorkspace()
+        findViewById<com.google.android.material.button.MaterialButton>(R.id.deviceDetailRepair).apply {
+            isVisible = hasOpenRepair || (canEdit && record.status != DeviceStatus.WRITE_OFF)
+            setText(if (hasOpenRepair) R.string.repair_action_active else R.string.repair_action_create)
+        }
         findViewById<TextView>(R.id.deviceDetailStatus).apply {
             text = statusLabel(record.status)
             setTextColor(statusColor(record.status))
@@ -171,6 +187,7 @@ class DeviceHistoryActivity : DeviceActivity() {
             "STATUS" -> getString(R.string.history_status_changed,
                 statusLabel(runCatching { DeviceStatus.valueOf(event.oldValue) }.getOrDefault(DeviceStatus.ACTIVE)),
                 statusLabel(runCatching { DeviceStatus.valueOf(event.newValue) }.getOrDefault(DeviceStatus.ACTIVE)))
+            "REPAIR" -> getString(R.string.history_repair_changed, event.newValue)
             "AUDIT_FOUND" -> getString(R.string.history_audit_found, event.newValue)
             "TRASHED" -> getString(R.string.history_trashed)
             "RESTORED" -> getString(R.string.history_restored)

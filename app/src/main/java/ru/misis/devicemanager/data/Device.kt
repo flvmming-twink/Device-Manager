@@ -5,6 +5,8 @@ import java.security.MessageDigest
 import java.util.Locale
 
 enum class DeviceStatus { ACTIVE, NEEDS_REPAIR, BROKEN, WRITE_OFF }
+enum class RepairStage { NONE, NEW, ASSIGNED, IN_PROGRESS, WAITING_PARTS, COMPLETED, CANCELLED }
+enum class RepairPriority { LOW, NORMAL, HIGH, URGENT }
 enum class DeviceSort { UPDATED, NAME, INVENTORY, LOCATION }
 enum class DeviceField { NAME, INVENTORY, ORGANIZATION, ROOM, WRITE_OFF_REASON }
 
@@ -25,12 +27,21 @@ data class Device(
     val updatedAt: Long = 0,
     val deletedAt: Long? = null,
     val cloudId: String? = null,
+    val repairStage: RepairStage = RepairStage.NONE,
+    val repairPriority: RepairPriority = RepairPriority.NORMAL,
+    val repairAssignee: String = "",
+    val repairDueAt: Long? = null,
+    val repairNotes: String = "",
+    val repairResult: String = "",
+    val repairCreatedAt: Long? = null,
+    val repairUpdatedAt: Long? = null,
 ) {
     fun normalized() = copy(
         name = name.trim(), inventoryNumber = inventoryNumber.trim(),
         serialNumber = serialNumber.trim(), category = category.trim(),
         organization = organization.trim(), building = building.trim(), room = room.trim(),
         responsible = responsible.trim(), notes = notes.trim(),
+        repairAssignee = repairAssignee.trim(), repairNotes = repairNotes.trim(), repairResult = repairResult.trim(),
         writeOffReason = if (status == DeviceStatus.WRITE_OFF) writeOffReason.trim() else "",
     )
 

@@ -1,6 +1,6 @@
-# Device Manager 1.2.0
+# Device Manager 1.2.0 — Release
 
-Предварительный релиз (`Pre-release`) приложения `ru.misis.devicemanager`, versionCode `8`, Android 7.0+.
+Обычный GitHub-релиз приложения `ru.misis.devicemanager`, versionCode `8`, Android 7.0+.
 
 ## Новые возможности
 

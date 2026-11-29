@@ -13,7 +13,6 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import com.google.android.material.chip.ChipGroup
 import com.google.android.material.checkbox.MaterialCheckBox
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
@@ -34,6 +33,8 @@ class DeviceListActivity : DeviceActivity() {
     private var filterJob: Job? = null
     private var transferSelectionActive = false
     private var bulkSelectionActive = false
+    private var boundWorkspaceCode: String? = null
+    private var pendingWorkbook: DeviceWorkbook? = null
     private val selectedForTransfer = linkedSetOf<Long>()
     private val deviceTransfer = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == RESULT_OK) {
@@ -48,10 +49,12 @@ class DeviceListActivity : DeviceActivity() {
         when (result.data?.getStringExtra(DeviceSettingsActivity.EXTRA_ACTION)) {
             DeviceSettingsActivity.ACTION_TRASH -> toggleTrash(true)
             DeviceSettingsActivity.ACTION_INVENTORY -> toggleTrash(false)
-            DeviceSettingsActivity.ACTION_EXPORT_CSV -> exportVisibleCsv()
             DeviceSettingsActivity.ACTION_EXPORT_XLSX -> exportVisibleXlsx()
+            DeviceSettingsActivity.ACTION_IMPORT_XLSX -> importXlsx.launch(arrayOf(DeviceXlsx.MIME_TYPE))
+            DeviceSettingsActivity.ACTION_CLEAR_DATABASE -> confirmClearDatabase()
             DeviceSettingsActivity.ACTION_TRANSFER -> showTransferOptions()
             DeviceSettingsActivity.ACTION_AUDIT -> startActivity(Intent(this, InventoryAuditActivity::class.java))
+            DeviceSettingsActivity.ACTION_REPAIRS -> startActivity(Intent(this, RepairQueueActivity::class.java))
             DeviceSettingsActivity.ACTION_BULK -> beginBulkSelection()
             DeviceSettingsActivity.ACTION_THEME -> showThemeDialog()
             DeviceSettingsActivity.ACTION_QR -> startActivity(Intent(this, QrActivity::class.java))
@@ -63,16 +66,17 @@ class DeviceListActivity : DeviceActivity() {
             if (transferSelectionActive || bulkSelectionActive) cancelTransferSelection() else toggleTrash(false)
         }
     }
-    private val export = registerForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
-        finishExport(uri, xlsx = false)
-    }
     private val exportXlsx = registerForActivityResult(ActivityResultContracts.CreateDocument(DeviceXlsx.MIME_TYPE)) { uri ->
-        finishExport(uri, xlsx = true)
+        finishExport(uri)
+    }
+    private val importXlsx = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) readWorkbook(uri)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_devices)
+        boundWorkspaceCode = (application as DeviceManagerApplication).activeWorkspaceCode
         model = ViewModelProvider(this, ViewModelProvider.AndroidViewModelFactory(application))[DeviceListViewModel::class.java]
         transferSelectionActive = savedInstanceState?.getBoolean("transferSelection") ?: false
         bulkSelectionActive = savedInstanceState?.getBoolean("bulkSelection") ?: false
@@ -101,25 +105,6 @@ class DeviceListActivity : DeviceActivity() {
             setText(model.filter.search)
             doAfterTextChanged { model.filter = model.filter.copy(search = it.toString()); render() }
         }
-        findViewById<ChipGroup>(R.id.statusFilters).apply {
-            check(when (model.filter.status) {
-                DeviceStatus.ACTIVE -> R.id.statusActive
-                DeviceStatus.NEEDS_REPAIR -> R.id.statusNeedsRepair
-                DeviceStatus.BROKEN -> R.id.statusBroken
-                DeviceStatus.WRITE_OFF -> R.id.statusWriteOff
-                null -> R.id.statusAll
-            })
-            setOnCheckedStateChangeListener { _, ids ->
-                model.filter = model.filter.copy(status = when (ids.firstOrNull()) {
-                    R.id.statusActive -> DeviceStatus.ACTIVE
-                    R.id.statusNeedsRepair -> DeviceStatus.NEEDS_REPAIR
-                    R.id.statusBroken -> DeviceStatus.BROKEN
-                    R.id.statusWriteOff -> DeviceStatus.WRITE_OFF
-                    else -> null
-                })
-                render()
-            }
-        }
         findViewById<Spinner>(R.id.deviceSort).apply {
             setup(resources.getStringArray(R.array.device_sorts).toList(), model.filter.sort.ordinal)
             onItemSelectedListener = Selection { position ->
@@ -142,9 +127,19 @@ class DeviceListActivity : DeviceActivity() {
             render()
             state.notice?.let { notice(it); model.consumeNotice() }
         }
+        (application as DeviceManagerApplication).cloudSync.state.observe(this) { syncState ->
+            if (syncState.workspaceCode != boundWorkspaceCode && !isFinishing) {
+                boundWorkspaceCode = syncState.workspaceCode
+                reopenForWorkspaceChange()
+            } else render()
+        }
     }
 
-    override fun onResume() { super.onResume(); model.refresh() }
+    override fun onResume() {
+        super.onResume()
+        model.refresh()
+        (application as DeviceManagerApplication).cloudSync.refreshConnections()
+    }
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("transferSelection", transferSelectionActive)
@@ -164,7 +159,13 @@ class DeviceListActivity : DeviceActivity() {
         if (!::adapter.isInitialized) return
         val state = model.state.value ?: return
         val filter = model.filter
-        val selectionActive = transferSelectionActive || bulkSelectionActive
+        val canEdit = (application as DeviceManagerApplication).canEditActiveWorkspace()
+        if (!canEdit) {
+            transferSelectionActive = false
+            bulkSelectionActive = false
+            selectedForTransfer.clear()
+        }
+        val selectionActive = canEdit && (transferSelectionActive || bulkSelectionActive)
         backFromTrash.isEnabled = filter.trash || selectionActive
         findViewById<TextView>(R.id.deviceTitle).setText(when {
             bulkSelectionActive -> R.string.bulk_title
@@ -174,8 +175,10 @@ class DeviceListActivity : DeviceActivity() {
         })
         findViewById<View>(R.id.deviceMenu).isVisible = !selectionActive
         findViewById<View>(R.id.deviceCancelTransfer).isVisible = selectionActive
-        findViewById<View>(R.id.addDevice).isVisible = !filter.trash && !selectionActive
-        findViewById<View>(R.id.scanDevice).isVisible = !filter.trash && !selectionActive
+        findViewById<View>(R.id.addDevice).isVisible = canEdit && !filter.trash && !selectionActive
+        findViewById<View>(R.id.scanDevice).isVisible = canEdit && !filter.trash && !selectionActive
+        findViewById<View>(R.id.readOnlyBanner).isVisible = !canEdit
+        adapter.setReadOnly(!canEdit)
         adapter.setSelectionState(selectionActive, selectedForTransfer)
         findViewById<View>(R.id.transferContinue).apply {
             isVisible = selectionActive && selectedForTransfer.isNotEmpty()
@@ -185,18 +188,17 @@ class DeviceListActivity : DeviceActivity() {
         }
         findViewById<View>(R.id.deviceLoading).isVisible = state.loading
         val scope = state.devices.filter { (it.deletedAt != null) == filter.trash }
-        findViewById<TextView>(R.id.deviceStats).text = when {
+        val stats = findViewById<TextView>(R.id.deviceStats)
+        stats.text = when {
             bulkSelectionActive && selectedForTransfer.isEmpty() -> getString(R.string.bulk_select_help)
             transferSelectionActive && selectedForTransfer.isEmpty() -> getString(R.string.select_devices_help)
             selectionActive -> getString(R.string.selected_devices_count, selectedForTransfer.size)
             filter.trash -> getString(R.string.trash_stats, scope.size)
-            else -> getString(R.string.inventory_stats, scope.size,
-                scope.count { it.status == DeviceStatus.ACTIVE },
-                scope.count { it.status == DeviceStatus.NEEDS_REPAIR },
-                scope.count { it.status == DeviceStatus.BROKEN },
-                scope.count { it.status == DeviceStatus.WRITE_OFF })
+            else -> ""
         }
-        val filterCount = listOf(filter.organization, filter.building, filter.room, filter.category).count(String::isNotBlank)
+        stats.isVisible = stats.text.isNotEmpty()
+        val filterCount = listOf(filter.organization, filter.building, filter.room, filter.category).count(String::isNotBlank) +
+            if (filter.status == null) 0 else 1
         findViewById<TextView>(R.id.locationFilters).text = if (filterCount == 0) getString(R.string.filter_location)
             else getString(R.string.filters_applied, filterCount)
         filterJob?.cancel()
@@ -207,7 +209,10 @@ class DeviceListActivity : DeviceActivity() {
             findViewById<View>(R.id.deviceList).isVisible = !state.failed
             findViewById<View>(R.id.deviceEmpty).isVisible = (empty || state.failed) && !state.loading
             findViewById<TextView>(R.id.deviceResultCount).text =
-                if (state.failed) "" else getString(R.string.visible_count, visible.size, scope.size)
+                if (state.failed) "" else getString(R.string.visible_count, visible.size)
+            val hasActiveFilter = filter.search.isNotBlank() || filter.status != null || filter.organization.isNotBlank() ||
+                filter.building.isNotBlank() || filter.room.isNotBlank() || filter.category.isNotBlank()
+            findViewById<View>(R.id.deviceResultCount).isVisible = hasActiveFilter && visible.isNotEmpty() && !state.failed
             val title = when {
                 state.failed -> R.string.load_error
                 scope.isNotEmpty() -> R.string.empty_results_title
@@ -221,7 +226,10 @@ class DeviceListActivity : DeviceActivity() {
                 else -> R.string.empty_inventory_body
             }
             findViewById<TextView>(R.id.deviceEmptyTitle).setText(title)
-            findViewById<TextView>(R.id.deviceEmptyBody).apply { setText(body); isVisible = !state.failed }
+            findViewById<TextView>(R.id.deviceEmptyBody).apply {
+                setText(body)
+                isVisible = !state.failed && getText(body).isNotBlank()
+            }
             findViewById<Button>(R.id.deviceRetry).apply {
                 isVisible = state.failed || (empty && scope.isNotEmpty())
                 setText(if (state.failed) R.string.retry else R.string.reset_filters)
@@ -234,6 +242,12 @@ class DeviceListActivity : DeviceActivity() {
             putExtra(DeviceEditorActivity.EXTRA_ID, device?.id ?: 0L)
             status?.let { putExtra(DeviceEditorActivity.EXTRA_STATUS, it.name) }
         })
+    }
+
+    private fun reopenForWorkspaceChange() {
+        startActivity(Intent(this, DeviceListActivity::class.java).addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK,
+        ))
     }
 
     private fun openDetails(device: Device) {
@@ -283,34 +297,142 @@ class DeviceListActivity : DeviceActivity() {
             .putExtra(DeviceSettingsActivity.EXTRA_TRASH, model.filter.trash))
     }
 
-    private fun exportVisibleCsv() {
-        if (adapter.currentList.isEmpty()) { notice(R.string.export_empty); return }
-        model.pendingExport = adapter.currentList.toList()
-        export.launch("DeviceManager-inventory.csv")
-    }
-
     private fun exportVisibleXlsx() {
-        if (adapter.currentList.isEmpty()) { notice(R.string.export_empty); return }
+        if (model.state.value?.loading == true) {
+            notice(R.string.export_wait_for_load)
+            return
+        }
         model.pendingExport = adapter.currentList.toList()
         exportXlsx.launch("DeviceManager-inventory.xlsx")
     }
 
-    private fun finishExport(uri: android.net.Uri?, xlsx: Boolean) {
+    private fun finishExport(uri: android.net.Uri?) {
         val records = model.pendingExport
         model.pendingExport = null
         if (uri == null) return
         lifecycleScope.launch {
             val result = runCatching {
                 withContext(Dispatchers.IO) {
-                    val stream = checkNotNull(contentResolver.openOutputStream(uri))
-                    if (xlsx) DeviceXlsx.write(checkNotNull(records), stream)
-                    else DeviceCsv.write(checkNotNull(records), stream)
+                    val selected = checkNotNull(records)
+                    val history = (application as DeviceManagerApplication).repository.workbookHistory(selected)
+                    checkNotNull(contentResolver.openOutputStream(uri)).use { stream ->
+                        DeviceXlsx.write(selected, history, stream)
+                    }
                 }
             }
-            notice(if (result.isSuccess) {
-                if (xlsx) R.string.export_xlsx_success else R.string.export_success
-            } else R.string.export_error)
+            notice(if (result.isSuccess) R.string.export_xlsx_success else R.string.export_error)
         }
+    }
+
+    private fun readWorkbook(uri: android.net.Uri) {
+        lifecycleScope.launch {
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    checkNotNull(contentResolver.openInputStream(uri)).use(DeviceXlsx::read)
+                }
+            }
+            val workbook = result.getOrElse { error ->
+                Snackbar.make(findViewById(R.id.deviceRoot), error.message ?: getString(R.string.import_xlsx_error), Snackbar.LENGTH_LONG).show()
+                return@launch
+            }
+            val currentFilter = model.filter
+            val matching = currentFilter.apply(workbook.devices)
+            if (workbook.devices.isEmpty()) {
+                notice(R.string.import_xlsx_empty)
+                return@launch
+            }
+            if (matching.isEmpty()) {
+                Snackbar.make(findViewById(R.id.deviceRoot), getString(R.string.import_xlsx_no_filter_matches, workbook.devices.size), Snackbar.LENGTH_LONG).show()
+                return@launch
+            }
+            pendingWorkbook = workbook.copy(devices = matching)
+            val excluded = workbook.devices.size - matching.size
+            val matchingIdentities = matching.mapTo(mutableSetOf()) {
+                "${normalizedKey(it.organization)}\u0000${normalizedKey(it.inventoryNumber)}"
+            }
+            val matchingHistoryCount = workbook.history.count {
+                "${normalizedKey(it.organization)}\u0000${normalizedKey(it.deviceInventoryNumber)}" in matchingIdentities
+            }
+            MaterialAlertDialogBuilder(this@DeviceListActivity)
+                .setTitle(R.string.import_xlsx_preview_title)
+                .setMessage(getString(R.string.import_xlsx_preview, matching.size, excluded, matchingHistoryCount))
+                .setNegativeButton(R.string.cancel) { _, _ -> pendingWorkbook = null }
+                .setPositiveButton(R.string.import_action) { _, _ -> importPendingWorkbook() }
+                .setOnCancelListener { pendingWorkbook = null }
+                .show()
+        }
+    }
+
+    private fun importPendingWorkbook() {
+        val workbook = pendingWorkbook ?: return
+        pendingWorkbook = null
+        lifecycleScope.launch {
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    val identities = workbook.devices.mapTo(mutableSetOf()) {
+                        "${normalizedKey(it.organization)}\u0000${normalizedKey(it.inventoryNumber)}"
+                    }
+                    val history = workbook.history.filter {
+                        "${normalizedKey(it.organization)}\u0000${normalizedKey(it.deviceInventoryNumber)}" in identities
+                    }
+                    (application as DeviceManagerApplication).repository.importWorkbook(workbook.devices, history)
+                }
+            }
+            result.onSuccess { imported ->
+                model.refresh()
+                Snackbar.make(findViewById(R.id.deviceRoot), getString(
+                    R.string.import_xlsx_result, imported.added, imported.duplicates, imported.historyAdded,
+                ), Snackbar.LENGTH_LONG).show()
+            }.onFailure { error ->
+                Snackbar.make(findViewById(R.id.deviceRoot), error.message ?: getString(R.string.import_xlsx_error), Snackbar.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun confirmClearDatabase() {
+        val app = application as DeviceManagerApplication
+        val shared = app.activeWorkspaceCode != null
+        val input = TextInputEditText(this).apply {
+            hint = getString(R.string.clear_database_phrase)
+            maxLines = 1
+        }
+        val field = TextInputLayout(this).apply {
+            hint = getString(R.string.clear_database_phrase)
+            addView(input)
+            setPadding(dp(24), dp(8), dp(24), 0)
+        }
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.clear_database_title)
+            .setMessage(getString(if (shared) R.string.clear_shared_database_warning else R.string.clear_local_database_warning))
+            .setView(field)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.clear_database_confirm, null)
+            .create()
+        dialog.setOnShowListener {
+            val confirm = dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)
+            confirm.isEnabled = false
+            input.doAfterTextChanged { text ->
+                confirm.isEnabled = text?.toString() == getString(R.string.clear_database_phrase)
+            }
+            confirm.setOnClickListener {
+                dialog.dismiss()
+                lifecycleScope.launch {
+                    val result = runCatching {
+                        withContext(Dispatchers.IO) {
+                            if (shared) app.cloudSync.clearActiveWorkspace()
+                            else app.repository.clearLocalDatabase()
+                        }
+                    }
+                    result.onSuccess {
+                        model.refresh()
+                        notice(R.string.database_clear_complete)
+                    }.onFailure { error ->
+                        Snackbar.make(findViewById(R.id.deviceRoot), error.message ?: getString(R.string.database_clear_error), Snackbar.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+        dialog.show()
     }
 
     private fun showThemeDialog() {
@@ -525,7 +647,6 @@ class DeviceListActivity : DeviceActivity() {
 
     private fun resetControls() {
         findViewById<EditText>(R.id.deviceSearch).setText("")
-        findViewById<ChipGroup>(R.id.statusFilters).check(R.id.statusAll)
         findViewById<Spinner>(R.id.deviceSort).setSelection(0)
     }
 
@@ -548,6 +669,9 @@ class DeviceListActivity : DeviceActivity() {
         val building = spinner(R.string.field_building)
         val room = spinner(R.string.field_room)
         val category = spinner(R.string.field_category)
+        val status = spinner(R.string.status_filter_label)
+        val statusOptions = resources.getStringArray(R.array.device_status_filters).toList()
+        status.setup(statusOptions, model.filter.status?.ordinal?.plus(1) ?: 0)
         var organizationValue = model.filter.organization
         var buildingValue = model.filter.building
         var roomValue = model.filter.room
@@ -583,10 +707,10 @@ class DeviceListActivity : DeviceActivity() {
             .setView(ScrollView(this).apply { addView(layout) })
             .setNegativeButton(R.string.cancel, null)
             .setNeutralButton(R.string.reset_filters) { _, _ ->
-                model.filter = model.filter.copy(organization = "", building = "", room = "", category = ""); render()
+                model.filter = model.filter.copy(status = null, organization = "", building = "", room = "", category = ""); render()
             }.setPositiveButton(R.string.apply_filters) { _, _ ->
-                model.filter = model.filter.copy(organization = organizationValue, building = buildingValue,
-                    room = roomValue, category = categoryValue); render()
+                model.filter = model.filter.copy(status = DeviceStatus.entries.getOrNull(status.selectedItemPosition - 1),
+                    organization = organizationValue, building = buildingValue, room = roomValue, category = categoryValue); render()
             }.show()
     }
 

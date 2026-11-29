@@ -115,9 +115,18 @@ class QrViewModel(app: Application) : AndroidViewModel(app) {
             val bitmap = current.bitmap ?: throw QrException(current.qrIssue ?: "QR ещё не готов")
             java.io.ByteArrayOutputStream().apply { bitmap.compress(Bitmap.CompressFormat.PNG, 100, this) }.toByteArray()
         } else (current.raw ?: throw QrException("Нет данных для сохранения")).toByteArray(Charsets.UTF_8)
-        pendingFileName = "DeviceManager-${if (current.secure) "secure" else "open"}.${if (image) "png" else "json"}"
+        val inventoryNumber = safeFileSegment(current.device?.inventoryNumber.orEmpty())
+        pendingFileName = if (image) "DeviceManager-QR-$inventoryNumber.png"
+            else "DeviceManager-${if (current.secure) "secure" else "open"}-$inventoryNumber.json"
         current.copy(message = if (image) "PNG_FILE_READY" else "JSON_FILE_READY")
     }
+
+    private fun safeFileSegment(value: String): String = value.trim()
+        .replace(Regex("[\\\\/:*?\"<>|\\p{Cc}]"), "-")
+        .replace(Regex("\\s+"), "-")
+        .take(80)
+        .trim('.', '-', '_')
+        .ifBlank { "без-инвентарного-номера" }
     fun writeFile(uri: Uri?) {
         val bytes = pendingFile; pendingFile = null; pendingFileName = null
         if (uri == null) return

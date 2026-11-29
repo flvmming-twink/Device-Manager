@@ -76,27 +76,20 @@
                 android:layout_marginTop="10dp"
                 android:indeterminate="true"
                 android:visibility="gone" />
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/cloudCreate"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="18dp"
-                android:minHeight="52dp"
-                android:text="@string/cloud_create"
-                android:textAllCaps="false" />
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center"
-                android:text="@string/cloud_create_subtitle"
-                android:textColor="@color/device_secondary"
-                android:textSize="12sp" />
+
             <LinearLayout
-                android:id="@+id/cloudCodeGroup"
+                android:id="@+id/cloudCurrentGroup"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
                 android:visibility="gone">
+                <TextView
+                    android:id="@+id/cloudCurrentName"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="18dp"
+                    android:textAppearance="@style/DeviceScreenTitle"
+                    android:textColor="@color/text_primary" />
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -134,7 +127,51 @@
                         android:text="@string/cloud_share_code"
                         android:textAllCaps="false" />
                 </LinearLayout>
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/cloudManageMembers"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/cloud_manage_members"
+                    android:textAllCaps="false"
+                    android:visibility="gone" />
             </LinearLayout>
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="22dp"
+                android:text="@string/cloud_workspaces_title"
+                android:textAppearance="@style/DeviceScreenTitle" />
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="@string/cloud_workspaces_hint"
+                android:textColor="@color/device_secondary"
+                android:textSize="13sp" />
+            <LinearLayout
+                android:id="@+id/cloudWorkspaceList"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/cloudCreate"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:minHeight="52dp"
+                android:text="@string/cloud_create"
+                android:textAllCaps="false" />
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:text="@string/cloud_create_subtitle"
+                android:textColor="@color/device_secondary"
+                android:textSize="12sp" />
+
             <View
                 android:layout_width="match_parent"
                 android:layout_height="1dp"
@@ -146,6 +183,13 @@
                 android:layout_marginTop="18dp"
                 android:text="@string/cloud_join_title"
                 android:textAppearance="@style/DeviceScreenTitle" />
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="@string/cloud_join_approval_hint"
+                android:textColor="@color/device_secondary"
+                android:textSize="13sp" />
             <com.google.android.material.textfield.TextInputLayout
                 style="@style/DeviceInput"
                 android:layout_width="match_parent"

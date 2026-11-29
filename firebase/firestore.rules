@@ -14,44 +14,146 @@ service cloud.firestore {
       return /databases/$(database)/documents/workspaces/$(workspaceId)/members/$(userId);
     }
 
+    function requestPath(workspaceId, userId) {
+      return /databases/$(database)/documents/workspaces/$(workspaceId)/joinRequests/$(userId);
+    }
+
+    function isWorkspaceOwner(workspaceId) {
+      return signedIn() && get(workspacePath(workspaceId)).data.ownerUid == request.auth.uid;
+    }
+
     function isMember(workspaceId) {
       return signedIn() && exists(memberPath(workspaceId, request.auth.uid));
     }
 
-    function isOwner(workspaceId) {
+    function memberRole(workspaceId) {
+      return get(memberPath(workspaceId, request.auth.uid)).data.role;
+    }
+
+    function canReadWorkspace(workspaceId) {
       return isMember(workspaceId)
-        && get(workspacePath(workspaceId)).data.ownerUid == request.auth.uid;
+        && memberRole(workspaceId) in ['owner', 'editor', 'viewer', 'member'];
+    }
+
+    function canEditWorkspace(workspaceId) {
+      return isMember(workspaceId)
+        && memberRole(workspaceId) in ['owner', 'editor', 'member'];
+    }
+
+    function workspaceActive(workspaceId) {
+      return get(workspacePath(workspaceId)).data.get('status', 'active') == 'active';
+    }
+
+    function workspaceResetting(workspaceId) {
+      return get(workspacePath(workspaceId)).data.get('status', 'active') == 'resetting';
+    }
+
+    function validMember(data) {
+      return data.keys().hasOnly(['role', 'displayName', 'deviceModel', 'androidVersion', 'joinedAt'])
+        && data.keys().hasAll(['role', 'joinedAt'])
+        && data.role in ['viewer', 'editor', 'member']
+        && data.joinedAt is int
+        && data.get('displayName', '') is string
+        && data.get('displayName', '').size() <= 60
+        && data.get('deviceModel', '') is string
+        && data.get('deviceModel', '').size() <= 100
+        && data.get('androidVersion', '') is string
+        && data.get('androidVersion', '').size() <= 40;
     }
 
     match /workspaces/{workspaceId} {
       allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['ownerUid', 'schemaVersion', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['ownerUid', 'schemaVersion', 'createdAt', 'status'])
         && request.resource.data.ownerUid == request.auth.uid
-        && request.resource.data.schemaVersion == 1;
-      allow get: if isMember(workspaceId);
+        && request.resource.data.schemaVersion in [1, 2]
+        && request.resource.data.createdAt is int
+        && request.resource.data.get('status', 'active') == 'active';
+      allow get: if canReadWorkspace(workspaceId);
       allow list: if false;
-      allow update: if isOwner(workspaceId)
+      allow update: if isWorkspaceOwner(workspaceId)
         && request.resource.data.ownerUid == resource.data.ownerUid
         && request.resource.data.schemaVersion == resource.data.schemaVersion
-        && request.resource.data.keys().hasOnly(['ownerUid', 'schemaVersion', 'createdAt']);
-      allow delete: if false;
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.keys().hasOnly(['ownerUid', 'schemaVersion', 'createdAt', 'status'])
+        && request.resource.data.get('status', 'active') in ['active', 'resetting']
+        && (request.resource.data.get('status', 'active') == resource.data.get('status', 'active')
+          || (resource.data.get('status', 'active') == 'active'
+            && request.resource.data.get('status', 'active') == 'resetting'));
+      allow delete: if isWorkspaceOwner(workspaceId) && workspaceResetting(workspaceId);
 
       match /members/{memberId} {
+        allow create: if signedIn() && (
+          (isWorkspaceOwner(workspaceId) && workspaceActive(workspaceId)
+            && memberId != request.auth.uid
+            && validMember(request.resource.data))
+          || (memberId == request.auth.uid
+            && request.resource.data.role == 'owner'
+            && get(workspacePath(workspaceId)).data.ownerUid == request.auth.uid
+            && request.resource.data.keys().hasOnly(['role', 'displayName', 'deviceModel', 'androidVersion', 'joinedAt'])
+            && request.resource.data.keys().hasAll(['role', 'joinedAt'])
+            && request.resource.data.get('displayName', '') is string
+            && request.resource.data.get('displayName', '').size() <= 60
+            && request.resource.data.get('deviceModel', '') is string
+            && request.resource.data.get('deviceModel', '').size() <= 100
+            && request.resource.data.get('androidVersion', '') is string
+            && request.resource.data.get('androidVersion', '').size() <= 40
+            && request.resource.data.joinedAt is int)
+        );
+        allow get: if signedIn() && (request.auth.uid == memberId || isWorkspaceOwner(workspaceId));
+        allow list: if isWorkspaceOwner(workspaceId);
+        allow update: if isWorkspaceOwner(workspaceId)
+          && workspaceActive(workspaceId)
+          && memberId != request.auth.uid
+          && validMember(request.resource.data)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'displayName']);
+        allow delete: if isWorkspaceOwner(workspaceId)
+          && ((workspaceActive(workspaceId)
+              && memberId != get(workspacePath(workspaceId)).data.ownerUid)
+            || (workspaceResetting(workspaceId)
+              && (memberId != get(workspacePath(workspaceId)).data.ownerUid
+                || !existsAfter(workspacePath(workspaceId)))));
+      }
+
+      match /joinRequests/{requestId} {
         allow create: if signedIn()
-          && request.auth.uid == memberId
-          && request.resource.data.keys().hasOnly(['role', 'joinedAt'])
-          && ((request.resource.data.role == 'owner'
-                && get(workspacePath(workspaceId)).data.ownerUid == memberId)
-              || (request.resource.data.role == 'member'
-                && get(workspacePath(workspaceId)).data.schemaVersion == 1));
-        allow get: if signedIn() && (request.auth.uid == memberId || isMember(workspaceId));
-        allow list: if isMember(workspaceId);
-        allow update: if signedIn()
-          && request.auth.uid == memberId
-          && request.resource.data.role == resource.data.role
-          && request.resource.data.keys().hasOnly(['role', 'joinedAt']);
-        allow delete: if isOwner(workspaceId)
-          && memberId != get(workspacePath(workspaceId)).data.ownerUid;
+          && request.auth.uid == requestId
+          && exists(workspacePath(workspaceId))
+          && workspaceActive(workspaceId)
+          && !exists(memberPath(workspaceId, request.auth.uid))
+          && request.resource.data.keys().hasOnly(['deviceName', 'deviceModel', 'androidVersion', 'requestedAt', 'status'])
+          && request.resource.data.keys().hasAll(['deviceName', 'requestedAt', 'status'])
+          && request.resource.data.deviceName is string
+          && request.resource.data.deviceName.size() > 0
+          && request.resource.data.deviceName.size() <= 60
+          && request.resource.data.get('deviceModel', '') is string
+          && request.resource.data.get('deviceModel', '').size() <= 100
+          && request.resource.data.get('androidVersion', '') is string
+          && request.resource.data.get('androidVersion', '').size() <= 40
+          && request.resource.data.requestedAt is int
+          && request.resource.data.status == 'pending';
+        allow get: if signedIn() && (request.auth.uid == requestId || isWorkspaceOwner(workspaceId));
+        allow list: if isWorkspaceOwner(workspaceId);
+        allow update: if (isWorkspaceOwner(workspaceId)
+            && workspaceActive(workspaceId)
+            && request.resource.data.keys().hasOnly(['deviceName', 'deviceModel', 'androidVersion', 'requestedAt', 'status'])
+            && request.resource.data.deviceName == resource.data.deviceName
+            && request.resource.data.requestedAt == resource.data.requestedAt
+            && request.resource.data.status in ['approved', 'rejected', 'revoked'])
+          || (signedIn()
+            && request.auth.uid == requestId
+            && resource.data.status in ['rejected', 'revoked']
+            && request.resource.data.status == 'pending'
+            && workspaceActive(workspaceId)
+            && request.resource.data.keys().hasOnly(['deviceName', 'deviceModel', 'androidVersion', 'requestedAt', 'status'])
+            && request.resource.data.deviceName is string
+            && request.resource.data.deviceName.size() > 0
+            && request.resource.data.deviceName.size() <= 60
+            && request.resource.data.get('deviceModel', '') is string
+            && request.resource.data.get('deviceModel', '').size() <= 100
+            && request.resource.data.get('androidVersion', '') is string
+            && request.resource.data.get('androidVersion', '').size() <= 40
+            && request.resource.data.requestedAt is int);
+        allow delete: if isWorkspaceOwner(workspaceId);
       }
 
       match /devices/{deviceId} {
@@ -59,7 +161,9 @@ service cloud.firestore {
           return request.resource.data.keys().hasOnly([
               'name', 'inventoryNumber', 'serialNumber', 'category', 'organization',
               'building', 'room', 'responsible', 'notes', 'status', 'writeOffReason',
-              'createdAt', 'updatedAt', 'deletedAt', 'previousCloudId'
+              'createdAt', 'updatedAt', 'deletedAt', 'previousCloudId',
+              'repairStage', 'repairPriority', 'repairAssignee', 'repairDueAt',
+              'repairNotes', 'repairResult', 'repairCreatedAt', 'repairUpdatedAt'
             ])
             && request.resource.data.keys().hasAll([
               'name', 'inventoryNumber', 'serialNumber', 'category', 'organization',
@@ -72,12 +176,33 @@ service cloud.firestore {
             && request.resource.data.organization is string
             && request.resource.data.room is string
             && request.resource.data.createdAt is int
-            && request.resource.data.updatedAt is int;
+            && request.resource.data.updatedAt is int
+            && request.resource.data.get('repairStage', 'NONE') in ['NONE', 'NEW', 'ASSIGNED', 'IN_PROGRESS', 'WAITING_PARTS', 'COMPLETED', 'CANCELLED']
+            && request.resource.data.get('repairPriority', 'NORMAL') in ['LOW', 'NORMAL', 'HIGH', 'URGENT']
+            && request.resource.data.get('repairAssignee', '') is string
+            && request.resource.data.get('repairAssignee', '').size() <= 120
+            && (request.resource.data.get('repairDueAt', null) == null || request.resource.data.get('repairDueAt', null) is int)
+            && request.resource.data.get('repairNotes', '') is string
+            && request.resource.data.get('repairNotes', '').size() <= 2000
+            && request.resource.data.get('repairResult', '') is string
+            && request.resource.data.get('repairResult', '').size() <= 2000
+            && (request.resource.data.get('repairCreatedAt', null) == null || request.resource.data.get('repairCreatedAt', null) is int)
+            && (request.resource.data.get('repairUpdatedAt', null) == null || request.resource.data.get('repairUpdatedAt', null) is int);
         }
 
-        allow read: if isMember(workspaceId);
-        allow create, update: if isMember(workspaceId) && validDevice();
-        allow delete: if isMember(workspaceId);
+        allow read: if canReadWorkspace(workspaceId);
+        allow create: if canEditWorkspace(workspaceId) && workspaceActive(workspaceId) && validDevice();
+        allow update: if canEditWorkspace(workspaceId)
+          && workspaceActive(workspaceId)
+          && validDevice()
+          // Older clients replace the whole document and would otherwise erase repair fields.
+          && (resource.data.get('repairStage', 'NONE') == 'NONE'
+            || request.resource.data.keys().hasAll([
+              'repairStage', 'repairPriority', 'repairAssignee', 'repairDueAt',
+              'repairNotes', 'repairResult', 'repairCreatedAt', 'repairUpdatedAt'
+            ]));
+        allow delete: if (canEditWorkspace(workspaceId) && workspaceActive(workspaceId))
+          || (isWorkspaceOwner(workspaceId) && workspaceResetting(workspaceId));
       }
     }
 

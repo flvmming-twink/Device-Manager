@@ -50,20 +50,6 @@
             android:paddingTop="20dp"
             android:paddingBottom="24dp">
 
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/settings_title"
-                android:textAppearance="@style/DeviceHeadline" />
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:text="@string/settings_intro"
-                android:textColor="@color/device_secondary"
-                android:textSize="14sp" />
-
             <LinearLayout
                 android:id="@+id/settingsRows"
                 android:layout_width="match_parent"

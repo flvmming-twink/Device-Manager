@@ -23,12 +23,19 @@ class DeviceAdapter(
     override fun areContentsTheSame(oldItem: Device, newItem: Device) = oldItem == newItem
 }) {
     private var selectionMode = false
+    private var readOnly = false
     private var selectedIds = emptySet<Long>()
 
     fun setSelectionState(active: Boolean, selected: Set<Long>) {
         if (selectionMode == active && selectedIds == selected) return
         selectionMode = active
         selectedIds = selected.toSet()
+        notifyItemRangeChanged(0, itemCount)
+    }
+
+    fun setReadOnly(value: Boolean) {
+        if (readOnly == value) return
+        readOnly = value
         notifyItemRangeChanged(0, itemCount)
     }
 
@@ -70,7 +77,7 @@ class DeviceAdapter(
             else open(device)
         }
         view.findViewById<ImageButton>(R.id.cardMenu).apply {
-            isVisible = !selectionMode
+            isVisible = !selectionMode && !readOnly
             contentDescription = context.getString(R.string.device_actions, device.name)
             setOnClickListener { menu(device, it) }
         }

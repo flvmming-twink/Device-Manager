@@ -32,6 +32,11 @@ class DeviceEditorActivity : DeviceActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!(application as ru.misis.devicemanager.DeviceManagerApplication).canEditActiveWorkspace()) {
+            Toast.makeText(this, R.string.cloud_read_only_action, Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
         setContentView(R.layout.activity_device_editor)
         model = ViewModelProvider(this, ViewModelProvider.AndroidViewModelFactory(application))[DeviceEditorViewModel::class.java]
         findViewById<Spinner>(R.id.editStatus).apply {
@@ -67,6 +72,12 @@ class DeviceEditorActivity : DeviceActivity() {
             override fun handleOnBackPressed() { requestBack() }
         })
         model.state.observe(this) { render(it) }
+        (application as ru.misis.devicemanager.DeviceManagerApplication).cloudSync.state.observe(this) {
+            if (!(application as ru.misis.devicemanager.DeviceManagerApplication).canEditActiveWorkspace() && !isFinishing) {
+                Toast.makeText(this, R.string.cloud_read_only_action, Toast.LENGTH_LONG).show()
+                finish()
+            }
+        }
         val incoming = intent.getStringExtra(EXTRA_IMPORT)?.let { runCatching { DeviceQrCodec.decode(it) }.getOrNull() }
         model.initialize(intent.getLongExtra(EXTRA_ID, 0), intent.getStringExtra(EXTRA_STATUS)?.let { DeviceStatus.valueOf(it) }, incoming)
         updateStatus()
