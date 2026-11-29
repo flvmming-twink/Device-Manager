@@ -1,1 +1,1 @@
-a46339dc8b3096f6add224a36792d1969b23cfab98764ba53403cd4d88912a92  DeviceManager-v1.2.0-debug.apk
+a64af16c64579048ff60065dd1e4ad71064f223acd595de0d2e55ba6bd501e69  DeviceManager-v1.2.0-debug.apk

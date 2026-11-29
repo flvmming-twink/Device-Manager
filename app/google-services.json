@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "999475670537",
+    "project_id": "misis-device-manager",
+    "storage_bucket": "misis-device-manager.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:999475670537:android:741cbd55f2f0542e3ed2d8",
+        "android_client_info": {
+          "package_name": "ru.misis.devicemanager"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDpZdRdF9yR9M_U2eADay2h83h36Z57PEc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
