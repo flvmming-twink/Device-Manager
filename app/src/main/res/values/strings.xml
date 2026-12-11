@@ -100,7 +100,8 @@
     <string name="import_xlsx_preview">Подходит под текущие фильтры: %1$d строк. За пределами фильтров: %2$d. Связанных строк истории: %3$d. Существующие карточки не перезаписываются; дубликаты будут пропущены.</string>
     <string name="import_xlsx_no_filter_matches">В файле %1$d устройств, но ни одно не проходит текущие фильтры списка.</string>
     <string name="import_xlsx_empty">В таблице нет строк оборудования для импорта. Заполните шаблон и попробуйте снова.</string>
-    <string name="import_xlsx_error">Не удалось прочитать XLSX. Используйте шаблон, экспортированный из Device Manager.</string>
+    <string name="import_xlsx_error">Не удалось прочитать XLSX. Проверьте файл или выберите таблицу, экспортированную из Device Manager.</string>
+    <string name="import_xlsx_apply_error">Не удалось завершить импорт XLSX. Данные не изменены; попробуйте ещё раз.</string>
     <string name="import_xlsx_result">Добавлено устройств: %1$d · дубликатов пропущено: %2$d · событий истории: %3$d</string>
     <string name="clear_database">Очистить базу данных</string>
     <string name="clear_database_title">Безвозвратно очистить базу?</string>

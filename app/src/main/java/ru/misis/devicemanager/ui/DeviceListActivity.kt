@@ -341,7 +341,8 @@ class DeviceListActivity : DeviceActivity() {
                 }
             }
             val workbook = result.getOrElse { error ->
-                Snackbar.make(findViewById(R.id.deviceRoot), error.message ?: getString(R.string.import_xlsx_error), Snackbar.LENGTH_LONG).show()
+                val message = if (error is DeviceXlsxException) error.message else getString(R.string.import_xlsx_error)
+                Snackbar.make(findViewById(R.id.deviceRoot), message ?: getString(R.string.import_xlsx_error), Snackbar.LENGTH_LONG).show()
                 return@launch
             }
             val currentFilter = model.filter
@@ -392,8 +393,8 @@ class DeviceListActivity : DeviceActivity() {
                 Snackbar.make(findViewById(R.id.deviceRoot), getString(
                     R.string.import_xlsx_result, imported.added, imported.duplicates, imported.historyAdded,
                 ), Snackbar.LENGTH_LONG).show()
-            }.onFailure { error ->
-                Snackbar.make(findViewById(R.id.deviceRoot), error.message ?: getString(R.string.import_xlsx_error), Snackbar.LENGTH_LONG).show()
+            }.onFailure {
+                Snackbar.make(findViewById(R.id.deviceRoot), getString(R.string.import_xlsx_apply_error), Snackbar.LENGTH_LONG).show()
             }
         }
     }

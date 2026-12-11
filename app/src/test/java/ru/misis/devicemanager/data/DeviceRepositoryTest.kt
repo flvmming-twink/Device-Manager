@@ -11,6 +11,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
@@ -32,6 +34,50 @@ class DeviceRepositoryTest {
     @Test fun emptyDatabaseDoesNotCreateDemoEquipmentOrImportContacts() {
         context.getSharedPreferences("contact_manager_prefs", 0).edit().putString("contacts", "[{}]").commit()
         assertTrue(repository.all().isEmpty())
+    }
+
+    @Test fun ownXlsxImportAddsRowsOnceAndSkipsDuplicatesWithoutOverwriting() {
+        val source = listOf(
+            base.copy(name = "Проектор Epson", inventoryNumber = "DM-1", organization = "МИСИС", notes = "Исходная заметка"),
+            base.copy(name = "Laptop Dell", inventoryNumber = "DM-1", organization = "OtherOrg", notes = "Latin note"),
+        )
+        val events = listOf(WorkbookHistory("МИСИС", "DM-1", "DM-1", "Проектор Epson", "EDITED", "room", "100", "305", 500L))
+        val bytes = ByteArrayOutputStream().also { DeviceXlsx.write(source, events, it) }.toByteArray()
+        val workbook = DeviceXlsx.read(ByteArrayInputStream(bytes))
+
+        val firstImport = repository.importWorkbook(workbook.devices, workbook.history)
+        assertEquals(2, firstImport.added)
+        assertEquals(0, firstImport.duplicates)
+        assertEquals(1, firstImport.historyAdded)
+        assertEquals(2, repository.history(repository.all().first { it.organization == "МИСИС" }.id).size)
+
+        val beforeRetry = repository.all().associateBy { it.organization to it.inventoryNumber }
+        val retry = repository.importWorkbook(workbook.devices, workbook.history)
+
+        assertEquals(0, retry.added)
+        assertEquals(2, retry.duplicates)
+        assertEquals(0, retry.historyAdded)
+        assertEquals(2, repository.all().size)
+        assertEquals("Исходная заметка", repository.all().first { it.organization == "МИСИС" }.notes)
+        assertEquals(beforeRetry.keys, repository.all().map { it.organization to it.inventoryNumber }.toSet())
+    }
+
+    @Test fun invalidXlsxIsRejectedBeforeDatabaseChanges() {
+        val existing = saved()
+        val invalidFile = ByteArrayOutputStream().also {
+            DeviceXlsx.write(listOf(base.copy(name = "", inventoryNumber = "DM-2")), emptyList(), it)
+        }.toByteArray()
+
+        val error = try {
+            DeviceXlsx.read(ByteArrayInputStream(invalidFile))
+            null
+        } catch (caught: DeviceXlsxException) {
+            caught
+        }
+
+        assertTrue(error?.message.orEmpty().contains("Строка 2"))
+        assertEquals(existing, repository.find(existing.id))
+        assertEquals(listOf(existing), repository.all())
     }
 
     @Test fun allFieldsSurviveDatabaseReopen() {

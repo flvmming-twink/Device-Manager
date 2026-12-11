@@ -25,6 +25,8 @@ data class WorkbookHistory(
 
 data class DeviceWorkbook(val devices: List<Device>, val history: List<WorkbookHistory>)
 
+class DeviceXlsxException(message: String, cause: Throwable? = null) : Exception(message, cause)
+
 /** Unformatted XLSX template used for round-trip export and import. */
 object DeviceXlsx {
     const val MIME_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -48,6 +50,8 @@ object DeviceXlsx {
     private const val MAX_ENTRY_BYTES = 8 * 1024 * 1024
     private const val MAX_DEVICE_ROWS = 5_000
     private const val MAX_HISTORY_ROWS = 25_000
+    private const val INVALID_WORKBOOK_MESSAGE =
+        "Не удалось прочитать XLSX. Проверьте файл или выберите таблицу, экспортированную из Device Manager."
 
     fun write(devices: List<Device>, history: List<WorkbookHistory>, output: OutputStream) {
         ZipOutputStream(output).use { zip ->
@@ -89,9 +93,19 @@ object DeviceXlsx {
     }
 
     fun read(input: InputStream): DeviceWorkbook {
+        try {
+            return readWorkbook(input)
+        } catch (error: DeviceXlsxException) {
+            throw error
+        } catch (error: Exception) {
+            throw DeviceXlsxException(INVALID_WORKBOOK_MESSAGE, error)
+        }
+    }
+
+    private fun readWorkbook(input: InputStream): DeviceWorkbook {
         val entries = readEntries(input)
         val deviceSheet = entries["xl/worksheets/sheet1.xml"]
-            ?: error("В книге нет листа «Оборудование».")
+            ?: fail("В книге нет листа «Оборудование».")
         val sharedStrings = entries["xl/sharedStrings.xml"]?.let(::readSharedStrings).orEmpty()
         val parsedDevices = readRows(deviceSheet, sharedStrings, MAX_DEVICE_ROWS)
         val deviceRows = parseDevices(parsedDevices)
@@ -128,22 +142,21 @@ object DeviceXlsx {
     }
 
     private fun parseDevices(rows: List<List<String>>): List<Device> {
-        require(rows.isNotEmpty()) { "На листе «Оборудование» нет строки заголовков." }
+        requireWorkbook(rows.isNotEmpty(), "На листе «Оборудование» нет строки заголовков.")
         val header = rows.first()
         val legacyFormat = header == legacyDeviceHeaders
-        require(legacyFormat || header == deviceHeaders) {
-            "Строка заголовков не совпадает с шаблоном Device Manager. Используйте экспортированный XLSX-файл."
-        }
+        requireWorkbook(legacyFormat || header == deviceHeaders,
+            "Строка заголовков не совпадает с шаблоном Device Manager. Используйте экспортированный XLSX-файл.")
         val columnCount = if (legacyFormat) legacyDeviceHeaders.size else deviceHeaders.size
         return rows.drop(1).mapIndexedNotNull { index, cells ->
             val rowNumber = index + 2
             if (cells.all(String::isBlank)) return@mapIndexedNotNull null
-            require(cells.size <= columnCount) { "Строка $rowNumber: изменён набор столбцов." }
+            requireWorkbook(cells.size <= columnCount, "Строка $rowNumber: изменён набор столбцов.")
             fun field(name: String) = cells.getOrNull(checkNotNull(deviceHeaderIndex[name])).orEmpty().trim()
             fun optionalTimestamp(name: String): Long? {
                 val value = field(name)
                 if (value.isBlank()) return null
-                return value.toLongOrNull() ?: error("Строка $rowNumber: неверная дата в поле «$name».")
+                return value.toLongOrNull() ?: fail("Строка $rowNumber: неверная дата в поле «$name».")
             }
             val device = Device(
                 name = field("Название"), inventoryNumber = field("Инвентарный номер"),
@@ -154,38 +167,37 @@ object DeviceXlsx {
                 notes = field("Примечание"), createdAt = field("Создано (мс)").toLongOrNull() ?: 0L,
                 updatedAt = field("Изменено (мс)").toLongOrNull() ?: 0L,
                 deletedAt = field("Удалено (мс)").takeIf(String::isNotBlank)?.toLongOrNull()
-                    ?: if (field("Удалено (мс)").isBlank()) null else error("Строка $rowNumber: неверная дата удаления."),
+                    ?: if (field("Удалено (мс)").isBlank()) null else fail("Строка $rowNumber: неверная дата удаления."),
                 repairStage = parseRepairStage(field("Этап ремонта"), rowNumber),
                 repairPriority = parseRepairPriority(field("Приоритет ремонта"), rowNumber),
                 repairAssignee = field("Ответственный за ремонт"), repairDueAt = optionalTimestamp("Срок ремонта (мс)"),
                 repairNotes = field("Описание неисправности"), repairResult = field("Результат ремонта"),
                 repairCreatedAt = optionalTimestamp("Заявка создана (мс)"), repairUpdatedAt = optionalTimestamp("Заявка изменена (мс)"),
             ).normalized()
-            require(device.repairAssignee.length <= 120 && device.repairNotes.length <= 2000 && device.repairResult.length <= 2000) {
-                "Строка $rowNumber: превышена допустимая длина полей заявки на ремонт."
-            }
+            requireWorkbook(device.repairAssignee.length <= 120 && device.repairNotes.length <= 2000 && device.repairResult.length <= 2000,
+                "Строка $rowNumber: превышена допустимая длина полей заявки на ремонт.")
             val invalid = device.invalidFields()
-            require(invalid.isEmpty()) { "Строка $rowNumber: заполните название, инвентарный номер, организацию и кабинет; для списания нужна причина." }
+            requireWorkbook(invalid.isEmpty(),
+                "Строка $rowNumber: заполните название, инвентарный номер, организацию и кабинет; для списания нужна причина.")
             device
         }
     }
 
     private fun parseHistory(rows: List<List<String>>): List<WorkbookHistory> {
         if (rows.isEmpty()) return emptyList()
-        require(rows.first().take(historyHeaders.size) == historyHeaders && rows.first().size == historyHeaders.size) {
-            "Строка заголовков листа «История» не совпадает с шаблоном."
-        }
+        requireWorkbook(rows.first().take(historyHeaders.size) == historyHeaders && rows.first().size == historyHeaders.size,
+            "Строка заголовков листа «История» не совпадает с шаблоном.")
         return rows.drop(1).mapIndexedNotNull { index, cells ->
             if (cells.all(String::isBlank)) return@mapIndexedNotNull null
-            require(cells.size <= historyHeaders.size) { "Строка ${index + 2} листа «История»: изменён набор столбцов." }
+            requireWorkbook(cells.size <= historyHeaders.size, "Строка ${index + 2} листа «История»: изменён набор столбцов.")
             val event = cells.getOrNull(4).orEmpty().trim()
             val currentInventory = cells.getOrNull(1).orEmpty().trim()
             val inventory = cells.getOrNull(2).orEmpty().trim()
             val organization = cells.getOrNull(0).orEmpty().trim()
             val occurredAt = cells.getOrNull(8)?.toLongOrNull()
-            require(organization.isNotBlank() && currentInventory.isNotBlank() && inventory.isNotBlank() && event.isNotBlank() && occurredAt != null && occurredAt > 0) {
-                "Строка ${index + 2} листа «История»: проверьте организацию, инвентарный номер, событие и дату."
-            }
+            requireWorkbook(organization.isNotBlank() && currentInventory.isNotBlank() && inventory.isNotBlank() &&
+                event.isNotBlank() && occurredAt != null && occurredAt > 0,
+                "Строка ${index + 2} листа «История»: проверьте организацию, инвентарный номер, событие и дату.")
             WorkbookHistory(
                 organization = organization, deviceInventoryNumber = currentInventory, inventoryNumber = inventory,
                 deviceName = cells.getOrNull(3).orEmpty(), eventType = event,
@@ -200,7 +212,7 @@ object DeviceXlsx {
         "НА РЕМОНТ", "NEEDS_REPAIR" -> DeviceStatus.NEEDS_REPAIR
         "СЛОМАН", "BROKEN" -> DeviceStatus.BROKEN
         "НА СПИСАНИЕ", "WRITE_OFF" -> DeviceStatus.WRITE_OFF
-        else -> error("Строка $rowNumber: неизвестный статус «$value».")
+        else -> fail("Строка $rowNumber: неизвестный статус «$value».")
     }
 
     private fun statusLabel(status: DeviceStatus): String = when (status) {
@@ -228,7 +240,7 @@ object DeviceXlsx {
         "ОЖИДАЕТ ЗАПЧАСТИ", "WAITING_PARTS" -> RepairStage.WAITING_PARTS
         "ЗАВЕРШЕНА", "COMPLETED" -> RepairStage.COMPLETED
         "ОТМЕНЕНА", "CANCELLED" -> RepairStage.CANCELLED
-        else -> error("Строка $rowNumber: неизвестный этап ремонта «$value».")
+        else -> fail("Строка $rowNumber: неизвестный этап ремонта «$value».")
     }
 
     private fun repairPriorityLabel(priority: RepairPriority): String = when (priority) {
@@ -243,7 +255,7 @@ object DeviceXlsx {
         "НИЗКИЙ", "LOW" -> RepairPriority.LOW
         "ВЫСОКИЙ", "HIGH" -> RepairPriority.HIGH
         "СРОЧНЫЙ", "URGENT" -> RepairPriority.URGENT
-        else -> error("Строка $rowNumber: неизвестный приоритет ремонта «$value».")
+        else -> fail("Строка $rowNumber: неизвестный приоритет ремонта «$value».")
     }
 
     private fun readEntries(input: InputStream): Map<String, ByteArray> {
@@ -261,9 +273,8 @@ object DeviceXlsx {
                         if (count < 0) break
                         entryBytes += count
                         totalBytes += count
-                        require(entryBytes <= MAX_ENTRY_BYTES && totalBytes <= MAX_ARCHIVE_BYTES) {
-                            "XLSX-файл слишком большой или повреждён."
-                        }
+                        requireWorkbook(entryBytes <= MAX_ENTRY_BYTES && totalBytes <= MAX_ARCHIVE_BYTES,
+                            "XLSX-файл слишком большой или повреждён.")
                         if (entry.name in ALLOWED_ENTRIES) data.write(buffer, 0, count)
                     }
                     if (entry.name in ALLOWED_ENTRIES) result[entry.name] = data.toByteArray()
@@ -271,9 +282,8 @@ object DeviceXlsx {
                 zip.closeEntry()
             }
         }
-        require("xl/workbook.xml" in result && "xl/worksheets/sheet1.xml" in result) {
-            "Это не XLSX-шаблон Device Manager."
-        }
+        requireWorkbook("xl/workbook.xml" in result && "xl/worksheets/sheet1.xml" in result,
+            "Это не XLSX-шаблон Device Manager.")
         return result
     }
 
@@ -289,7 +299,7 @@ object DeviceXlsx {
     private fun readRows(bytes: ByteArray, sharedStrings: List<String>, maxRows: Int): List<List<String>> {
         val document = parseXml(bytes)
         val rowNodes = document.getElementsByTagNameNS(MAIN_NS, "row")
-        require(rowNodes.length <= maxRows + 1) { "В таблице слишком много строк (максимум $maxRows)." }
+        requireWorkbook(rowNodes.length <= maxRows + 1, "В таблице слишком много строк (максимум $maxRows).")
         return (0 until rowNodes.length).map { rowIndex ->
             val row = rowNodes.item(rowIndex) as Element
             val cellNodes = row.getElementsByTagNameNS(MAIN_NS, "c")
@@ -297,7 +307,7 @@ object DeviceXlsx {
             for (cellIndex in 0 until cellNodes.length) {
                 val cell = cellNodes.item(cellIndex) as Element
                 if (cell.getElementsByTagNameNS(MAIN_NS, "f").length > 0) {
-                    error("Формулы в XLSX не поддерживаются. Вставьте в ячейку готовое значение.")
+                    fail("Формулы в XLSX не поддерживаются. Вставьте в ячейку готовое значение.")
                 }
                 val column = columnNumber(cell.getAttribute("r"))
                 cells[column] = when (cell.getAttribute("t")) {
@@ -315,7 +325,13 @@ object DeviceXlsx {
 
     private fun parseXml(bytes: ByteArray) = DocumentBuilderFactory.newInstance().apply {
         isNamespaceAware = true
-        isXIncludeAware = false
+        // Android's XML factory on API 28 throws UnsupportedOperationException here.
+        // XInclude is disabled by default there; enable it only where the provider supports the switch.
+        try {
+            setXIncludeAware(false)
+        } catch (_: UnsupportedOperationException) {
+            // Keep the platform default (disabled).
+        }
         isExpandEntityReferences = false
         setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
         setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
@@ -332,9 +348,15 @@ object DeviceXlsx {
 
     private fun columnNumber(reference: String): Int {
         val letters = reference.takeWhile(Char::isLetter).uppercase()
-        require(letters.isNotEmpty()) { "В XLSX найдена ячейка без координаты." }
+        requireWorkbook(letters.isNotEmpty(), "В XLSX найдена ячейка без координаты.")
         return letters.fold(0) { number, char -> number * 26 + (char.code - 'A'.code + 1) } - 1
     }
+
+    private fun requireWorkbook(condition: Boolean, message: String) {
+        if (!condition) fail(message)
+    }
+
+    private fun fail(message: String): Nothing = throw DeviceXlsxException(message)
 
     private fun columnName(number: Int): String {
         var n = number
