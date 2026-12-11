@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="ru.misis.devicemanager.data.CloudWritePolicyTest" tests="6" skipped="0" failures="0" errors="0" timestamp="2026-12-11T07:25:53.107Z" hostname="DESKTOP-ILDCBJV" time="0.017">
+  <properties/>
+  <testcase name="linkedUpdateRequiresTheTokenFromItsCloudDocument" classname="ru.misis.devicemanager.data.CloudWritePolicyTest" time="0.004"/>
+  <testcase name="competingOfflineCreateDoesNotUpdateTheWinningDocument" classname="ru.misis.devicemanager.data.CloudWritePolicyTest" time="0.0"/>
+  <testcase name="legacyLinkedDocumentWithoutTokenCanBeUpdated" classname="ru.misis.devicemanager.data.CloudWritePolicyTest" time="0.0"/>
+  <testcase name="createOnlyWriteConflictsWithAnExistingLegacyDocument" classname="ru.misis.devicemanager.data.CloudWritePolicyTest" time="0.0"/>
+  <testcase name="firstPublicationToAnEmptyDocumentIsAllowed" classname="ru.misis.devicemanager.data.CloudWritePolicyTest" time="0.001"/>
+  <testcase name="createRetryWithItsOwnTokenCanUpdateTheWinningDocument" classname="ru.misis.devicemanager.data.CloudWritePolicyTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

@@ -1,0 +1,14 @@
+<?xml version='1.0' encoding='UTF-8' ?>
+<testsuites tests="4" failures="0" errors="0" skipped="0" time="17.847" timestamp="2026-12-11T07:24:09" hostname="localhost">
+  <testsuite name="ru.misis.devicemanager.data.CloudConflictEmulatorTest" tests="4" failures="0" errors="0" skipped="0" time="16.614" timestamp="2026-12-11T07:24:09" hostname="localhost">
+    <properties>
+      <property name="device" value="DeviceManagerQAIsolated(AVD) - 9" />
+      <property name="flavor" value="" />
+      <property name="project" value=":app" />
+    </properties>
+    <testcase name="linkedEditsAndSameInventoryInDifferentOrganizationsSync" classname="ru.misis.devicemanager.data.CloudConflictEmulatorTest" time="7.826" />
+    <testcase name="choosingSeparateCardKeepsHistoryAndPublishesTheChangedIdentity" classname="ru.misis.devicemanager.data.CloudConflictEmulatorTest" time="3.173" />
+    <testcase name="confirmingKeepSharedVersionDeletesOnlyLocalCandidate" classname="ru.misis.devicemanager.data.CloudConflictEmulatorTest" time="2.869" />
+    <testcase name="offlineSameKeyCreatesOneWinnerAndPreservesTheLocalLoserAcrossRestart" classname="ru.misis.devicemanager.data.CloudConflictEmulatorTest" time="2.746" />
+  </testsuite>
+</testsuites>

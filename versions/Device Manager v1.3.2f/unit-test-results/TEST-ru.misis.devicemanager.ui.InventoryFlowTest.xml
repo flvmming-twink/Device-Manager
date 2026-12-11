@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="ru.misis.devicemanager.ui.InventoryFlowTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-12-11T07:26:14.845Z" hostname="DESKTOP-ILDCBJV" time="10.971">
+  <properties/>
+  <testcase name="createDeviceThroughEditorThenFindByRoomAndInventory" classname="ru.misis.devicemanager.ui.InventoryFlowTest" time="6.267"/>
+  <testcase name="unsavedDraftSurvivesActivityRecreation" classname="ru.misis.devicemanager.ui.InventoryFlowTest" time="2.128"/>
+  <testcase name="writeOffRequiresReasonAndPersistsAfterEditingLocation" classname="ru.misis.devicemanager.ui.InventoryFlowTest" time="1.067"/>
+  <testcase name="rapidDoubleSaveCreatesOnlyOneDevice" classname="ru.misis.devicemanager.ui.InventoryFlowTest" time="0.809"/>
+  <testcase name="scannedSnapshotIsOnlyAppliedAfterExplicitEditorSave" classname="ru.misis.devicemanager.ui.InventoryFlowTest" time="0.7"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

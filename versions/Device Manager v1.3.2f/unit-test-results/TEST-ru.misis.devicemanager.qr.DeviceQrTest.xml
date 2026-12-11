@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="ru.misis.devicemanager.qr.DeviceQrTest" tests="11" skipped="0" failures="0" errors="0" timestamp="2026-12-11T07:26:04.188Z" hostname="DESKTOP-ILDCBJV" time="10.59">
+  <properties/>
+  <testcase name="publicJsonPreservesAllFieldsButNeverLocalIdentity" classname="ru.misis.devicemanager.qr.DeviceQrTest" time="0.078"/>
+  <testcase name="oversizeContentNeverGetsSilentlyTruncated" classname="ru.misis.devicemanager.qr.DeviceQrTest" time="0.084"/>
+  <testcase name="modifiedCiphertextAndAuthenticatedMetadataAreRejected" classname="ru.misis.devicemanager.qr.DeviceQrTest" time="0.369"/>
+  <testcase name="organizationKeyExportImportPreservesQrAccessAndRejectsWrongPassword" classname="ru.misis.devicemanager.qr.DeviceQrTest" time="6.424"/>
+  <testcase name="freshAesKeyAndNonceMakeRepeatedQrDifferent" classname="ru.misis.devicemanager.qr.DeviceQrTest" time="0.21"/>
+  <testcase name="missingAndWrongKeysFailClosed" classname="ru.misis.devicemanager.qr.DeviceQrTest" time="0.881"/>
+  <testcase name="unknownVersionsAlgorithmsTypesAndInvalidFieldsFail" classname="ru.misis.devicemanager.qr.DeviceQrTest" time="0.17"/>
+  <testcase name="secureQrFitsAndVisualDecoderRecoversIt" classname="ru.misis.devicemanager.qr.DeviceQrTest" time="1.621"/>
+  <testcase name="visualQrIsActuallyReadableBackAsJson" classname="ru.misis.devicemanager.qr.DeviceQrTest" time="0.469"/>
+  <testcase name="inputFilesAreBoundedBeforeBitmapAllocation" classname="ru.misis.devicemanager.qr.DeviceQrTest" time="0.06"/>
+  <testcase name="encryptedRoundTripUsesOnlyMatchingPrivateKey" classname="ru.misis.devicemanager.qr.DeviceQrTest" time="0.222"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

@@ -10,6 +10,7 @@
         android:roundIcon="@drawable/ic_device_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
+        android:usesCleartextTraffic="${allowTestCleartext}"
         android:theme="@style/Theme.DeviceManager">
         <activity android:name=".ui.DeviceEditorActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".ui.DeviceDetailsActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />

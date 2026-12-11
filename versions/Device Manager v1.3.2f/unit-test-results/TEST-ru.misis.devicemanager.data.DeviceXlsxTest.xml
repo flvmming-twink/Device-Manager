@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="ru.misis.devicemanager.data.DeviceXlsxTest" tests="6" skipped="0" failures="0" errors="0" timestamp="2026-12-11T07:26:03.716Z" hostname="DESKTOP-ILDCBJV" time="0.4">
+  <properties/>
+  <testcase name="legacyHeaderFormatRemainsReadable" classname="ru.misis.devicemanager.data.DeviceXlsxTest" time="0.062"/>
+  <testcase name="api28ExportThatFailedInManualQaCanBeRead" classname="ru.misis.devicemanager.data.DeviceXlsxTest" time="0.087"/>
+  <testcase name="blankRequiredCellIsRejectedWithLocalizedRowMessage" classname="ru.misis.devicemanager.data.DeviceXlsxTest" time="0.065"/>
+  <testcase name="malformedXmlReturnsLocalizedMessageInsteadOfParserDetails" classname="ru.misis.devicemanager.data.DeviceXlsxTest" time="0.053"/>
+  <testcase name="exportedWorkbookImportsWithUnicodeEmptyOptionalCellsAndHistoryOnApi28" classname="ru.misis.devicemanager.data.DeviceXlsxTest" time="0.065"/>
+  <testcase name="emptyExportCanBeReadAsAnEmptyTemplate" classname="ru.misis.devicemanager.data.DeviceXlsxTest" time="0.066"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

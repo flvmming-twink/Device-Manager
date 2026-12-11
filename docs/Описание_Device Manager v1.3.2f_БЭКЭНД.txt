@@ -1,0 +1,19 @@
+Device Manager 1.3.2f — backend
+
+Синхронизация и интеграционные проверки
+- CloudSyncManager принимает FirebaseApp для изолированных клиентов интеграционного теста; рабочий экземпляр использует FirebaseApp приложения по умолчанию.
+- Добавлен явный метод закрытия менеджера синхронизации: снимаются Firestore listeners и connectivity callback, отменяется coroutine scope.
+- Два тестовых клиента работают с независимыми FirebaseApp, анонимными аккаунтами, настройками и локальными SQLite-файлами.
+- Firebase Emulator Suite запускает текущие Firestore rules локально для demo project; production Firebase и его правила не затрагиваются.
+- Проверены атомарная первая публикация одинакового нормализованного identity key, сохранение конфликтующей локальной карточки после рестарта, отдельная карточка с переносом истории, удаление только локального кандидата, обновление связанной карточки и разделение одинакового номера по организациям.
+
+Сборка и безопасность
+- Добавлен `emulatorTest` build type. Только он разрешает cleartext для локальных HTTP эмуляторов; `debug` и `release` используют `usesCleartextTraffic=false`.
+- Схема SQLite, Firestore rules, XLSX и QR JSON не менялись.
+- Firebase CLI закреплён lock-файлом npm; шаги запуска описаны в `firebase/EMULATOR_TESTS.md`.
+
+Проверки
+- Firebase Emulator instrumentation: 4 теста, 0 failures, 0 errors, 0 skipped.
+- Unit: 55 тестов, 0 failures, 0 errors, 0 skipped.
+- Сборка debug: versionCode 18, versionName 1.3.2f.
+- Production двухклиентская проверка не выполнялась.

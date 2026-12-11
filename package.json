@@ -1,0 +1,12 @@
+{
+  "name": "device-manager-firestore-emulator-tests",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Pinned Firebase CLI for isolated Device Manager emulator tests",
+  "scripts": {
+    "test:firestore-emulator": "firebase emulators:exec --project demo-device-manager --only auth,firestore --non-interactive \"gradlew.bat :app:connectedEmulatorTestAndroidTest\""
+  },
+  "devDependencies": {
+    "firebase-tools": "15.38.1"
+  }
+}

@@ -2,6 +2,8 @@
 .gradle/
 build/
 **/build/
+node_modules/
+firestore-debug.log
 
 # Local developer config
 local.properties

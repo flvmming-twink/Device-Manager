@@ -16,6 +16,7 @@ import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Source
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -62,10 +63,12 @@ class CloudSyncManager(
     context: Context,
     private val repositoryFor: (String?) -> DeviceRepository,
     private val assignDatabase: (String, Boolean) -> Unit,
+    private val firebaseAppOverride: FirebaseApp? = null,
 ) {
     private val appContext = context.applicationContext
     private val preferences = appContext.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scopeJob = SupervisorJob()
+    private val scope = CoroutineScope(scopeJob + Dispatchers.IO)
     private val flushMutex = Mutex()
     private val listenerMutex = Mutex()
     private val membershipReconcileMutex = Mutex()
@@ -98,6 +101,7 @@ class CloudSyncManager(
         if (code != null && code != resettingCode && savedRole()?.canEdit == true) scope.launch { flushPending(code) }
     }
     private var observedRepository: DeviceRepository? = null
+    @Volatile private var closed = false
 
     init {
         // Upgrade the 1.2.0 installation's single saved code into the new local workspace list.
@@ -111,7 +115,20 @@ class CloudSyncManager(
         connectivity.registerDefaultNetworkCallback(networkCallback)
     }
 
-    fun isConfigured(): Boolean = FirebaseApp.getApps(appContext).isNotEmpty()
+    fun isConfigured(): Boolean = activeFirebaseApp() != null
+
+    /** Releases listeners and Android callbacks when a sync manager's owning process is disposed. */
+    fun close() {
+        if (closed) return
+        closed = true
+        detachDataListeners()
+        ownRequestListeners.values.forEach { it.remove() }
+        ownRequestListeners.clear()
+        observedRepository?.removeLocalMutationObserver(localObserver)
+        observedRepository = null
+        runCatching { connectivity.unregisterNetworkCallback(networkCallback) }
+        scopeJob.cancel()
+    }
 
     fun startIfConnected() {
         reconnect()
@@ -747,7 +764,7 @@ class CloudSyncManager(
     }
 
     private fun newLocalDatabaseName(): String =
-        "device_manager_local_${digest(FirebaseAuth.getInstance().currentUser?.uid.orEmpty() + System.currentTimeMillis()).take(16)}.db"
+        "device_manager_local_${digest(auth().currentUser?.uid.orEmpty() + System.currentTimeMillis()).take(16)}.db"
 
     private fun saveWorkspace(profile: CloudWorkspace) {
         val existing = loadWorkspaces().filterNot { it.code == profile.code }.toMutableList()
@@ -861,10 +878,15 @@ class CloudSyncManager(
     private fun workspace(code: String) = firestore().collection(COLLECTION_WORKSPACES).document(code)
     private fun workspaceMembers(code: String) = workspace(code).collection(COLLECTION_MEMBERS)
     private fun workspaceDevices(code: String) = workspace(code).collection(COLLECTION_DEVICES)
-    private fun firestore() = FirebaseFirestore.getInstance()
-    private suspend fun signIn() = FirebaseAuth.getInstance().currentUser
-        ?: FirebaseAuth.getInstance().signInAnonymously().awaitResult().user
-        ?: error("Не удалось создать анонимную учётную запись Firebase.")
+    private fun activeFirebaseApp(): FirebaseApp? =
+        firebaseAppOverride ?: FirebaseApp.getApps(appContext).firstOrNull()
+
+    private fun firestore() = FirebaseFirestore.getInstance(requireNotNull(activeFirebaseApp()))
+    private fun auth() = FirebaseAuth.getInstance(requireNotNull(activeFirebaseApp()))
+    private suspend fun signIn() = auth().let { auth ->
+        auth.currentUser ?: auth.signInAnonymously().awaitResult().user
+            ?: error("Не удалось создать анонимную учётную запись Firebase.")
+    }
 
     private fun normalizeCode(code: String) = code.trim().uppercase().filterNot { it == '-' || it.isWhitespace() }
 
