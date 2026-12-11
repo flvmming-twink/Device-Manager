@@ -1,6 +1,8 @@
 package ru.misis.devicemanager.data
 
 import android.content.Context
+import android.content.ContentValues
+import android.database.sqlite.SQLiteDatabase
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -102,5 +104,180 @@ class DeviceRepositoryTest {
         assertTrue(repository.save(base.copy(room = "")) is SaveResult.Invalid)
         assertTrue(repository.save(base.copy(status = DeviceStatus.WRITE_OFF)) is SaveResult.Invalid)
         assertTrue(repository.all().isEmpty())
+    }
+
+    @Test fun firstOfflineCreateIsCreateOnlyAndKeepsItsTokenAcrossEditsAndRetry() {
+        val first = saved()
+        val initial = repository.pendingCloudChanges().single()
+        assertTrue(initial.createOnly)
+        assertNotNull(initial.creationToken)
+
+        val changed = saved(first.copy(name = "Ноутбук учебный"))
+        val retry = repository.pendingCloudChanges().single()
+        assertTrue(retry.createOnly)
+        assertEquals(initial.creationToken, retry.creationToken)
+        assertEquals("Ноутбук учебный", retry.device?.name)
+
+        repository.close()
+        repository = DeviceRepository(context, filename)
+        val reopened = repository.pendingCloudChanges().single()
+        assertTrue(reopened.createOnly)
+        assertEquals(initial.creationToken, reopened.creationToken)
+        assertEquals(changed.id, reopened.device?.id)
+    }
+
+    @Test fun linkedCloudCardUsesUpdateModeAndRetainsCreationToken() {
+        val pending = saved()
+        val create = repository.pendingCloudChanges().single()
+        val token = requireNotNull(create.creationToken)
+        repository.acknowledgeCloudChange(create.cloudId, create.operation, create.changedAt, token)
+
+        val linked = requireNotNull(repository.find(pending.id))
+        assertEquals(token, linked.cloudCreationToken)
+        saved(linked.copy(name = "Обновлённое название"))
+        val update = repository.pendingCloudChanges().single()
+        assertFalse(update.createOnly)
+        assertEquals(token, update.creationToken)
+        assertEquals("Обновлённое название", update.device?.name)
+    }
+
+    @Test fun changingCloudIdentityCreatesWithANewTokenBeforeDeletingTheOldKey() {
+        val original = saved()
+        val create = repository.pendingCloudChanges().single()
+        val oldToken = requireNotNull(create.creationToken)
+        repository.acknowledgeCloudChange(create.cloudId, create.operation, create.changedAt, oldToken)
+
+        val linked = requireNotNull(repository.find(original.id))
+        repository.save(linked.copy(inventoryNumber = "НФ-002"))
+        val queued = repository.pendingCloudChanges()
+        val update = queued.single { it.operation == "UPSERT" }
+
+        assertTrue(update.createOnly)
+        assertTrue(oldToken != update.creationToken)
+        assertEquals(create.cloudId, queued.single { it.operation == "DELETE" }.cloudId)
+    }
+
+    @Test fun conflictingCloudCreateArchivesLocalCandidateAndKeepsWinnerAfterReopen() {
+        val local = saved(base.copy(notes = "Локальная заметка"))
+        val pending = repository.pendingCloudChanges().single()
+        val remote = base.copy(name = "Общая карточка", notes = "Серверная заметка",
+            cloudId = pending.cloudId, cloudCreationToken = "winner-token")
+
+        assertTrue(repository.archiveCloudConflict(pending.cloudId, remote))
+        repository.applyCloudDevice(pending.cloudId, null, remote)
+
+        assertEquals("Общая карточка", repository.all().single().name)
+        assertEquals("Локальная заметка", repository.cloudConflicts().single().localDevice.notes)
+        assertEquals("Серверная заметка", repository.cloudConflicts().single().remoteDevice.notes)
+        assertTrue(repository.pendingCloudChanges().isEmpty())
+        assertTrue(repository.history(local.id).isNotEmpty())
+
+        repository.close()
+        repository = DeviceRepository(context, filename)
+        assertEquals("Локальная заметка", repository.cloudConflicts().single().localDevice.notes)
+        assertEquals("Общая карточка", repository.all().single().name)
+    }
+
+    @Test fun explicitResolutionCanKeepLocalCardUnderANewInventoryNumber() {
+        saved(base)
+        val pending = repository.pendingCloudChanges().single()
+        val remote = base.copy(name = "Общая версия", cloudId = pending.cloudId,
+            cloudCreationToken = "winner-token")
+        repository.archiveCloudConflict(pending.cloudId, remote)
+        repository.applyCloudDevice(pending.cloudId, null, remote)
+        val conflict = repository.cloudConflicts().single()
+
+        val result = repository.save(conflict.localDevice.copy(id = 0, inventoryNumber = "НФ-002"), conflict.id)
+
+        assertTrue(result is SaveResult.Saved)
+        assertTrue(repository.cloudConflicts().isEmpty())
+        assertEquals(setOf("НФ-001", "НФ-002"), repository.all().map { it.inventoryNumber }.toSet())
+    }
+
+    @Test fun explicitResolutionCanDiscardOnlyTheLocalCandidate() {
+        saved(base)
+        val pending = repository.pendingCloudChanges().single()
+        val remote = base.copy(name = "Общая версия", cloudId = pending.cloudId,
+            cloudCreationToken = "winner-token")
+        repository.archiveCloudConflict(pending.cloudId, remote)
+        repository.applyCloudDevice(pending.cloudId, null, remote)
+
+        assertTrue(repository.discardCloudConflict(repository.cloudConflicts().single().id))
+        assertTrue(repository.cloudConflicts().isEmpty())
+        assertEquals(listOf("Общая версия"), repository.all().map { it.name })
+    }
+
+    @Test fun localConflictCannotBeDiscardedAfterTheCloudWinnerDisappears() {
+        saved(base)
+        val pending = repository.pendingCloudChanges().single()
+        val remote = base.copy(name = "Общая версия", cloudId = pending.cloudId,
+            cloudCreationToken = "winner-token")
+        repository.archiveCloudConflict(pending.cloudId, remote)
+
+        assertFalse(repository.discardCloudConflict(repository.cloudConflicts().single().id))
+        assertEquals("Ноутбук", repository.cloudConflicts().single().localDevice.name)
+    }
+
+    @Test fun unresolvedConflictReservesItsNormalizedInventoryIdentity() {
+        saved(base)
+        val pending = repository.pendingCloudChanges().single()
+        val remote = base.copy(name = "Общая версия", cloudId = pending.cloudId,
+            cloudCreationToken = "winner-token")
+        repository.archiveCloudConflict(pending.cloudId, remote)
+
+        assertEquals(SaveResult.DuplicateInventory, repository.save(base.copy(inventoryNumber = " нф-001 ")))
+        assertEquals(1, repository.cloudConflicts().size)
+    }
+
+    @Test fun versionFourMigrationPreservesDevicesAndMakesPendingWritesCreateOnly() {
+        repository.close()
+        context.deleteDatabase(filename)
+        val oldDb = SQLiteDatabase.openOrCreateDatabase(context.getDatabasePath(filename), null)
+        oldDb.execSQL("""
+            CREATE TABLE devices (
+              _id INTEGER PRIMARY KEY AUTOINCREMENT,
+              name TEXT NOT NULL, inventory_number TEXT NOT NULL, inventory_key TEXT NOT NULL,
+              serial_number TEXT NOT NULL, category TEXT NOT NULL,
+              organization TEXT NOT NULL, organization_key TEXT NOT NULL,
+              building TEXT NOT NULL, room TEXT NOT NULL, responsible TEXT NOT NULL, notes TEXT NOT NULL,
+              status TEXT NOT NULL, write_off_reason TEXT NOT NULL, created_at INTEGER NOT NULL,
+              updated_at INTEGER NOT NULL, deleted_at INTEGER, cloud_id TEXT,
+              repair_stage TEXT NOT NULL DEFAULT 'NONE', repair_priority TEXT NOT NULL DEFAULT 'NORMAL',
+              repair_assignee TEXT NOT NULL DEFAULT '', repair_due_at INTEGER, repair_notes TEXT NOT NULL DEFAULT '',
+              repair_result TEXT NOT NULL DEFAULT '', repair_created_at INTEGER, repair_updated_at INTEGER,
+              UNIQUE(organization_key, inventory_key)
+            )
+        """.trimIndent())
+        oldDb.execSQL("""
+            CREATE TABLE cloud_sync_queue (
+              cloud_id TEXT PRIMARY KEY, operation TEXT NOT NULL,
+              previous_cloud_id TEXT, changed_at INTEGER NOT NULL
+            )
+        """.trimIndent())
+        val cloudId = cloudDeviceId(base)
+        oldDb.insertOrThrow("devices", null, ContentValues().apply {
+            put("_id", 7L); put("name", base.name); put("inventory_number", base.inventoryNumber)
+            put("inventory_key", normalizedKey(base.inventoryNumber)); put("serial_number", base.serialNumber)
+            put("category", base.category); put("organization", base.organization)
+            put("organization_key", normalizedKey(base.organization)); put("building", base.building)
+            put("room", base.room); put("responsible", base.responsible); put("notes", "Ожидает синхронизации")
+            put("status", base.status.name); put("write_off_reason", ""); put("created_at", 11L)
+            put("updated_at", 12L); putNull("deleted_at"); put("cloud_id", cloudId)
+        })
+        oldDb.insertOrThrow("cloud_sync_queue", null, ContentValues().apply {
+            put("cloud_id", cloudId); put("operation", "UPSERT"); putNull("previous_cloud_id"); put("changed_at", 13L)
+        })
+        oldDb.version = 4
+        oldDb.close()
+
+        repository = DeviceRepository(context, filename)
+
+        val migrated = repository.all().single()
+        assertEquals(7L, migrated.id)
+        assertEquals("Ожидает синхронизации", migrated.notes)
+        assertEquals(cloudId, migrated.cloudId)
+        val pending = repository.pendingCloudChanges().single()
+        assertTrue(pending.createOnly)
+        assertNotNull(pending.creationToken)
     }
 }

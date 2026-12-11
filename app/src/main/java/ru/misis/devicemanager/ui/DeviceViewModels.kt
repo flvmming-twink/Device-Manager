@@ -96,13 +96,15 @@ class DeviceEditorViewModel(app: Application) : AndroidViewModel(app) {
     private var requestedId = 0L
     private var requestedStatus: DeviceStatus? = null
     private var imported: Device? = null
+    private var requestedConflictId: Long? = null
 
-    fun initialize(id: Long, status: DeviceStatus?, incoming: Device? = null) {
+    fun initialize(id: Long, status: DeviceStatus?, incoming: Device? = null, conflictId: Long? = null) {
         if (initialized) return
         initialized = true
         requestedId = id
         requestedStatus = status
         imported = incoming
+        requestedConflictId = conflictId
         load()
     }
 
@@ -112,8 +114,13 @@ class DeviceEditorViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val (record, suggestions) = withContext(databaseDispatcher) {
                     val prefs = getApplication<Application>().getSharedPreferences("device_editor", 0)
-                    (if (requestedId == 0L) Device(organization = prefs.getString("organization", "МИСИС").orEmpty())
-                    else repository.find(requestedId)) to repository.all().filter { it.deletedAt == null }
+                    val record = when {
+                        requestedConflictId != null -> repository.cloudConflict(requestedConflictId!!)?.localDevice
+                            ?.copy(id = 0L, deletedAt = null, cloudId = null, cloudCreationToken = null)
+                        requestedId == 0L -> Device(organization = prefs.getString("organization", "МИСИС").orEmpty())
+                        else -> repository.find(requestedId)
+                    }
+                    record to repository.all().filter { it.deletedAt == null }
                 }
                 val valid = record?.takeIf { it.deletedAt == null }
                 state.value = EditorState(
@@ -143,7 +150,7 @@ class DeviceEditorViewModel(app: Application) : AndroidViewModel(app) {
         state.value = state.value!!.copy(saving = true, invalid = emptySet(), error = null)
         viewModelScope.launch {
             try {
-                when (val result = withContext(databaseDispatcher) { repository.save(device) }) {
+                when (val result = withContext(databaseDispatcher) { repository.save(device, requestedConflictId) }) {
                     is SaveResult.Saved -> {
                         getApplication<Application>().getSharedPreferences("device_editor", 0).edit()
                             .putString("organization", result.device.organization).apply()

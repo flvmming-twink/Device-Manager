@@ -1,0 +1,1 @@
+42a0b7f282b72d3e47bb4cd4ca55e0c868cba74b9de99dd75ed4fcb5b5aea573  DeviceManager-v1.3.2c-debug.apk

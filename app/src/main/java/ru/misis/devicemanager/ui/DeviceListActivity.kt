@@ -34,6 +34,7 @@ class DeviceListActivity : DeviceActivity() {
     private var transferSelectionActive = false
     private var bulkSelectionActive = false
     private var boundWorkspaceCode: String? = null
+    private var lastCloudConflictNotice: String? = null
     private var pendingWorkbook: DeviceWorkbook? = null
     private val selectedForTransfer = linkedSetOf<Long>()
     private val deviceTransfer = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -58,7 +59,8 @@ class DeviceListActivity : DeviceActivity() {
             DeviceSettingsActivity.ACTION_BULK -> beginBulkSelection()
             DeviceSettingsActivity.ACTION_THEME -> showThemeDialog()
             DeviceSettingsActivity.ACTION_QR -> startActivity(Intent(this, QrActivity::class.java))
-            DeviceSettingsActivity.ACTION_ABOUT -> showAboutDialog()
+            DeviceSettingsActivity.ACTION_ABOUT -> startActivity(Intent(this, AboutActivity::class.java))
+            DeviceSettingsActivity.ACTION_CONFLICTS -> startActivity(Intent(this, CloudConflictsActivity::class.java))
         }
     }
     private val backFromTrash = object : OnBackPressedCallback(false) {
@@ -132,6 +134,13 @@ class DeviceListActivity : DeviceActivity() {
                 boundWorkspaceCode = syncState.workspaceCode
                 reopenForWorkspaceChange()
             } else render()
+            syncState.notice?.takeIf { it.startsWith("Карточка ") && it != lastCloudConflictNotice }?.let { message ->
+                lastCloudConflictNotice = message
+                Snackbar.make(findViewById(R.id.deviceRoot), message, Snackbar.LENGTH_LONG)
+                    .setAction(R.string.cloud_conflicts_open) {
+                        startActivity(Intent(this, CloudConflictsActivity::class.java))
+                    }.show()
+            }
         }
     }
 
@@ -441,11 +450,6 @@ class DeviceListActivity : DeviceActivity() {
                 dialog.dismiss()
                 ThemeManager.setThemeMode(this, ThemeManager.ThemeMode.entries[position])
             }.setNegativeButton(R.string.cancel, null).show()
-    }
-
-    private fun showAboutDialog() {
-        MaterialAlertDialogBuilder(this).setTitle(R.string.about_title)
-            .setMessage(R.string.about_body).setPositiveButton(R.string.ok, null).show()
     }
 
     private fun showTransferOptions() {

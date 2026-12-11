@@ -17,6 +17,8 @@
         <activity android:name=".ui.RepairWorkflowActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".ui.RepairQueueActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".ui.DeviceSettingsActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".ui.CloudConflictsActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".ui.AboutActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".ui.CloudSyncActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".ui.WorkspaceMembersActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".ui.WorkspaceMemberDetailsActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />

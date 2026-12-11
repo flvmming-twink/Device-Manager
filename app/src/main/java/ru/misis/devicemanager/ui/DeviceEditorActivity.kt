@@ -79,7 +79,11 @@ class DeviceEditorActivity : DeviceActivity() {
             }
         }
         val incoming = intent.getStringExtra(EXTRA_IMPORT)?.let { runCatching { DeviceQrCodec.decode(it) }.getOrNull() }
-        model.initialize(intent.getLongExtra(EXTRA_ID, 0), intent.getStringExtra(EXTRA_STATUS)?.let { DeviceStatus.valueOf(it) }, incoming)
+        model.initialize(intent.getLongExtra(EXTRA_ID, 0), intent.getStringExtra(EXTRA_STATUS)?.let { DeviceStatus.valueOf(it) },
+            incoming, intent.getLongExtra(EXTRA_CONFLICT_ID, 0L).takeIf { intent.hasExtra(EXTRA_CONFLICT_ID) })
+        if (intent.hasExtra(EXTRA_CONFLICT_ID)) {
+            Snackbar.make(findViewById(R.id.editorRoot), R.string.cloud_conflict_separate_hint, Snackbar.LENGTH_LONG).show()
+        }
         updateStatus()
     }
 
@@ -202,5 +206,6 @@ class DeviceEditorActivity : DeviceActivity() {
         const val EXTRA_ID = "device_id"
         const val EXTRA_STATUS = "device_status"
         const val EXTRA_IMPORT = "device_import"
+        const val EXTRA_CONFLICT_ID = "cloud_conflict_id"
     }
 }

@@ -27,6 +27,7 @@ data class Device(
     val updatedAt: Long = 0,
     val deletedAt: Long? = null,
     val cloudId: String? = null,
+    val cloudCreationToken: String? = null,
     val repairStage: RepairStage = RepairStage.NONE,
     val repairPriority: RepairPriority = RepairPriority.NORMAL,
     val repairAssignee: String = "",

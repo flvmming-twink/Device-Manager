@@ -40,6 +40,23 @@ data class CloudSyncState(
     val notice: String? = null,
 )
 
+private data class CloudWriteOutcome(
+    val conflicted: Boolean,
+    val remoteFields: Map<String, Any?>? = null,
+)
+
+internal fun cloudWriteConflicts(
+    remoteExists: Boolean,
+    createOnly: Boolean,
+    creationToken: String,
+    expectedToken: String?,
+    remoteToken: String?,
+): Boolean {
+    if (!remoteExists) return false
+    return if (createOnly) remoteToken != creationToken
+    else remoteToken != null && expectedToken != remoteToken
+}
+
 /** Online workspace sync. Each shared code has a separate SQLite cache and Firestore ACL. */
 class CloudSyncManager(
     context: Context,
@@ -571,21 +588,52 @@ class CloudSyncManager(
         val reference = workspaceDevices(code)
         try {
             val changes = withContext(Dispatchers.IO) { repositoryFor(code).pendingCloudChanges() }
-            changes.chunked(MAX_BATCH_WRITES).forEach { chunk ->
-                val batch = firestore().batch()
-                chunk.forEach { change ->
-                    val document = reference.document(change.cloudId)
-                    when (change.operation) {
-                        "DELETE" -> batch.delete(document)
-                        "UPSERT" -> {
-                            val device = checkNotNull(change.device) { "Local device for cloud update is missing" }
-                            batch.set(document, device.toCloudFields(change.previousCloudId))
-                        }
+            // Upserts run first. A failed identity move must not delete its old cloud document.
+            changes.filter { it.operation == "UPSERT" }.forEach { change ->
+                val device = checkNotNull(change.device) { "Local device for cloud update is missing" }
+                val document = reference.document(change.cloudId)
+                val token = checkNotNull(change.creationToken ?: device.cloudCreationToken) {
+                    "Cloud create token is missing"
+                }
+                val outcome = firestore().runTransaction { transaction ->
+                    val remote = transaction.get(document)
+                    val remoteToken = remote.getString("creationToken")
+                    val expectedToken = device.cloudCreationToken
+                    val identityConflict = cloudWriteConflicts(
+                        remoteExists = remote.exists(), createOnly = change.createOnly,
+                        creationToken = token, expectedToken = expectedToken, remoteToken = remoteToken,
+                    )
+                    if (identityConflict) {
+                        CloudWriteOutcome(conflicted = true, remoteFields = remote.data)
+                    } else {
+                        val fields = device.toCloudFields(change.previousCloudId).toMutableMap()
+                        if (!remote.exists() || remoteToken == null) fields["creationToken"] = token
+                        if (remote.exists()) transaction.update(document, fields) else transaction.set(document, fields)
+                        CloudWriteOutcome(conflicted = false)
+                    }
+                }.awaitResult()
+                if (outcome.conflicted) {
+                    val remote = checkNotNull(outcome.remoteFields).toCloudDevice()
+                    val archived = withContext(Dispatchers.IO) {
+                        repositoryFor(code).archiveCloudConflict(change.cloudId, remote)
+                    }
+                    if (archived) {
+                        withContext(Dispatchers.IO) { repositoryFor(code).applyCloudDevice(change.cloudId, null, remote) }
+                        updateState { copy(notice = "Карточка ${device.inventoryNumber} сохранена в конфликте. В общей базе уже есть другая карточка с этим номером; выберите решение в настройках.") }
+                    }
+                } else {
+                    withContext(Dispatchers.IO) {
+                        repositoryFor(code).acknowledgeCloudChange(change.cloudId, change.operation, change.changedAt, token)
                     }
                 }
-                batch.commit().awaitResult()
+            }
+            val deletes = withContext(Dispatchers.IO) {
+                repositoryFor(code).pendingCloudChanges().filter { it.operation == "DELETE" }
+            }
+            deletes.forEach { change ->
+                reference.document(change.cloudId).delete().awaitResult()
                 withContext(Dispatchers.IO) {
-                    chunk.forEach { repositoryFor(code).acknowledgeCloudChange(it.cloudId, it.operation, it.changedAt) }
+                    repositoryFor(code).acknowledgeCloudChange(change.cloudId, change.operation, change.changedAt)
                 }
             }
             updateState { copy(configured = true, error = null) }
@@ -597,26 +645,31 @@ class CloudSyncManager(
     }
 
     private fun applySnapshot(code: String, snapshot: DocumentSnapshot) {
-        val status = runCatching { DeviceStatus.valueOf(snapshot.getString("status") ?: "") }
-            .getOrElse { throw IllegalStateException("В общей базе найдено устройство с неподдерживаемым статусом.", it) }
-        val device = Device(
-            name = snapshot.getString("name").orEmpty(), inventoryNumber = snapshot.getString("inventoryNumber").orEmpty(),
-            serialNumber = snapshot.getString("serialNumber").orEmpty(), category = snapshot.getString("category").orEmpty(),
-            organization = snapshot.getString("organization").orEmpty(), building = snapshot.getString("building").orEmpty(),
-            room = snapshot.getString("room").orEmpty(), responsible = snapshot.getString("responsible").orEmpty(),
-            notes = snapshot.getString("notes").orEmpty(), status = status,
-            writeOffReason = snapshot.getString("writeOffReason").orEmpty(),
-            createdAt = snapshot.getLong("createdAt") ?: 0, updatedAt = snapshot.getLong("updatedAt") ?: 0,
-            deletedAt = snapshot.getLong("deletedAt"),
-            repairStage = runCatching { RepairStage.valueOf(snapshot.getString("repairStage") ?: "NONE") }
-                .getOrDefault(RepairStage.NONE),
-            repairPriority = runCatching { RepairPriority.valueOf(snapshot.getString("repairPriority") ?: "NORMAL") }
-                .getOrDefault(RepairPriority.NORMAL),
-            repairAssignee = snapshot.getString("repairAssignee").orEmpty(), repairDueAt = snapshot.getLong("repairDueAt"),
-            repairNotes = snapshot.getString("repairNotes").orEmpty(), repairResult = snapshot.getString("repairResult").orEmpty(),
-            repairCreatedAt = snapshot.getLong("repairCreatedAt"), repairUpdatedAt = snapshot.getLong("repairUpdatedAt"),
-        )
+        val device = checkNotNull(snapshot.data).toCloudDevice()
         repositoryFor(code).applyCloudDevice(snapshot.id, snapshot.getString("previousCloudId"), device)
+    }
+
+    private fun Map<String, Any?>.toCloudDevice(): Device {
+        val status = runCatching { DeviceStatus.valueOf(this["status"] as? String ?: "") }
+            .getOrElse { throw IllegalStateException("В общей базе найдено устройство с неподдерживаемым статусом.", it) }
+        return Device(
+            name = this["name"] as? String ?: "", inventoryNumber = this["inventoryNumber"] as? String ?: "",
+            serialNumber = this["serialNumber"] as? String ?: "", category = this["category"] as? String ?: "",
+            organization = this["organization"] as? String ?: "", building = this["building"] as? String ?: "",
+            room = this["room"] as? String ?: "", responsible = this["responsible"] as? String ?: "",
+            notes = this["notes"] as? String ?: "", status = status,
+            writeOffReason = this["writeOffReason"] as? String ?: "",
+            createdAt = this["createdAt"] as? Long ?: 0L, updatedAt = this["updatedAt"] as? Long ?: 0L,
+            deletedAt = this["deletedAt"] as? Long,
+            cloudCreationToken = this["creationToken"] as? String,
+            repairStage = runCatching { RepairStage.valueOf(this["repairStage"] as? String ?: "NONE") }
+                .getOrDefault(RepairStage.NONE),
+            repairPriority = runCatching { RepairPriority.valueOf(this["repairPriority"] as? String ?: "NORMAL") }
+                .getOrDefault(RepairPriority.NORMAL),
+            repairAssignee = this["repairAssignee"] as? String ?: "", repairDueAt = this["repairDueAt"] as? Long,
+            repairNotes = this["repairNotes"] as? String ?: "", repairResult = this["repairResult"] as? String ?: "",
+            repairCreatedAt = this["repairCreatedAt"] as? Long, repairUpdatedAt = this["repairUpdatedAt"] as? Long,
+        )
     }
 
     private suspend fun reconcileReadOnlyCache(code: String) {

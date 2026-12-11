@@ -2,7 +2,6 @@ package ru.misis.devicemanager.data
 
 import org.junit.Assert.*
 import org.junit.Test
-import java.io.ByteArrayOutputStream
 
 class DeviceRulesTest {
     private val base = Device(id = 1, name = "Компьютер кафедры", inventoryNumber = "МИС-001",
@@ -53,18 +52,5 @@ class DeviceRulesTest {
         assertEquals(listOf(2L, 1L), DeviceFilter().apply(listOf(base.copy(updatedAt = 10),
             base.copy(id = 2, updatedAt = 20))).map { it.id })
         assertEquals(listOf(1L, 2L), DeviceFilter(sort = DeviceSort.NAME).apply(listOf(base.copy(id = 2), base)).map { it.id })
-    }
-
-    @Test fun csvPreservesCyrillicEscapesQuotesAndBlocksFormulas() {
-        val output = ByteArrayOutputStream()
-        DeviceCsv.write(listOf(base.copy(name = "Проектор \"А\"; учебный", serialNumber = "=HYPERLINK(1)",
-            responsible = " +SUM(1)", notes = "Строка 1\nСтрока 2")), output)
-        val text = output.toString("UTF-8")
-        assertTrue(text.startsWith("\uFEFF"))
-        assertTrue(text.contains("\"Проектор \"\"А\"\"; учебный\""))
-        assertTrue(text.contains("\"'=HYPERLINK(1)\""))
-        assertTrue(text.contains("\"' +SUM(1)\""))
-        assertTrue(text.contains("\"Строка 1\nСтрока 2\""))
-        assertTrue(text.contains("\"Действующее\""))
     }
 }

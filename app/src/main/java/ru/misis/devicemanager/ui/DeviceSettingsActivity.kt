@@ -23,6 +23,8 @@ class DeviceSettingsActivity : DeviceActivity() {
         if (!trash) {
             section(rows, R.string.settings_data_group)
             row(rows, R.string.export_xlsx, ACTION_EXPORT_XLSX)
+            val conflictCount = (application as ru.misis.devicemanager.DeviceManagerApplication).repository.cloudConflicts().size
+            if (canEdit && conflictCount > 0) row(rows, getString(R.string.cloud_conflicts_action_count, conflictCount), ACTION_CONFLICTS)
             if (canEdit) {
                 row(rows, R.string.import_xlsx, ACTION_IMPORT_XLSX)
                 row(rows, R.string.transfer_menu, ACTION_TRANSFER)
@@ -61,6 +63,10 @@ class DeviceSettingsActivity : DeviceActivity() {
     }
 
     private fun row(container: LinearLayout, title: Int, action: String) {
+        row(container, getString(title), action)
+    }
+
+    private fun row(container: LinearLayout, title: String, action: String) {
         val item = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = android.view.Gravity.CENTER_VERTICAL
@@ -111,5 +117,6 @@ class DeviceSettingsActivity : DeviceActivity() {
         const val ACTION_ABOUT = "about"
         const val ACTION_CLOUD = "cloud"
         const val ACTION_REPAIRS = "repairs"
+        const val ACTION_CONFLICTS = "cloud_conflicts"
     }
 }

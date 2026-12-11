@@ -162,6 +162,7 @@ service cloud.firestore {
               'name', 'inventoryNumber', 'serialNumber', 'category', 'organization',
               'building', 'room', 'responsible', 'notes', 'status', 'writeOffReason',
               'createdAt', 'updatedAt', 'deletedAt', 'previousCloudId',
+              'creationToken',
               'repairStage', 'repairPriority', 'repairAssignee', 'repairDueAt',
               'repairNotes', 'repairResult', 'repairCreatedAt', 'repairUpdatedAt'
             ])
@@ -177,6 +178,8 @@ service cloud.firestore {
             && request.resource.data.room is string
             && request.resource.data.createdAt is int
             && request.resource.data.updatedAt is int
+            && request.resource.data.get('creationToken', '') is string
+            && request.resource.data.get('creationToken', '').size() <= 64
             && request.resource.data.get('repairStage', 'NONE') in ['NONE', 'NEW', 'ASSIGNED', 'IN_PROGRESS', 'WAITING_PARTS', 'COMPLETED', 'CANCELLED']
             && request.resource.data.get('repairPriority', 'NORMAL') in ['LOW', 'NORMAL', 'HIGH', 'URGENT']
             && request.resource.data.get('repairAssignee', '') is string
@@ -195,6 +198,8 @@ service cloud.firestore {
         allow update: if canEditWorkspace(workspaceId)
           && workspaceActive(workspaceId)
           && validDevice()
+          && (!resource.data.keys().hasAny(['creationToken'])
+            || request.resource.data.get('creationToken', '') == resource.data.get('creationToken', ''))
           // Older clients replace the whole document and would otherwise erase repair fields.
           && (resource.data.get('repairStage', 'NONE') == 'NONE'
             || request.resource.data.keys().hasAll([

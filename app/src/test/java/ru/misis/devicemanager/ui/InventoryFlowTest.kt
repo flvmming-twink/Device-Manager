@@ -88,6 +88,22 @@ class InventoryFlowTest {
         listController.pause().stop().destroy()
     }
 
+    @Test fun rapidDoubleSaveCreatesOnlyOneDevice() {
+        val controller = Robolectric.buildActivity(DeviceEditorActivity::class.java).setup().visible()
+        val activity = controller.get()
+        val model = ViewModelProvider(activity)[DeviceEditorViewModel::class.java]
+        await { !model.state.value!!.loading }
+        val draft = Device(name = "Документ-камера", inventoryNumber = "DM-22", organization = "МИСИС", room = "220")
+
+        model.save(draft)
+        model.save(draft)
+
+        await { model.state.value!!.completed }
+        assertEquals(1, repository.all().size)
+        assertEquals("DM-22", repository.all().single().inventoryNumber)
+        controller.pause().stop().destroy()
+    }
+
     @Test fun writeOffRequiresReasonAndPersistsAfterEditingLocation() {
         val record = (repository.save(Device(name = "Монитор", inventoryNumber = "22",
             organization = "МИСИС", room = "100")) as SaveResult.Saved).device
@@ -97,7 +113,7 @@ class InventoryFlowTest {
         val model = ViewModelProvider(activity)[DeviceEditorViewModel::class.java]
         await { !model.state.value!!.loading }
         assertEquals(model.state.value.toString(), record, model.state.value!!.device)
-        activity.findViewById<Spinner>(R.id.editStatus).setSelection(1)
+        activity.findViewById<Spinner>(R.id.editStatus).setSelection(DeviceStatus.WRITE_OFF.ordinal)
         shadowOf(Looper.getMainLooper()).idle()
         activity.findViewById<android.view.View>(R.id.editorSave).performClick()
         assertFalse(activity.isFinishing)

@@ -98,16 +98,22 @@ class QrActivity : DeviceActivity() {
         }
         val restoreY = if (lastRendered?.page == state.page) scroll?.scrollY ?: 0 else 0
         root.removeAllViews()
-        val bar = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), 0, dp(16), 0) }
+        val bar = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), 0, dp(16), 0)
+            setBackgroundColor(color(R.color.device_bar))
+        }
         bar.addView(ImageButton(this).apply {
             setImageResource(R.drawable.ic_device_back)
-            imageTintList = android.content.res.ColorStateList.valueOf(color(R.color.text_primary))
+            imageTintList = android.content.res.ColorStateList.valueOf(color(R.color.device_on_accent))
             setBackgroundResource(android.R.drawable.list_selector_background)
             contentDescription = getString(R.string.back); setOnClickListener { back() }
         }, LinearLayout.LayoutParams(dp(48), dp(56)))
         bar.addView(TextView(this).apply {
             text = when (state.page) { QrPage.HOME -> "QR-метки"; QrPage.EXPORT -> "QR устройства"; QrPage.PREVIEW -> "Считано из QR"; QrPage.KEYS -> "Ключи организации" }
-            androidx.core.widget.TextViewCompat.setTextAppearance(this, R.style.DeviceScreenTitle); setPadding(dp(8), 0, 0, 0)
+            androidx.core.widget.TextViewCompat.setTextAppearance(this, R.style.DeviceScreenTitle)
+            setTextColor(color(R.color.device_on_accent))
+            setPadding(dp(8), 0, 0, 0)
         }, LinearLayout.LayoutParams(0, -2, 1f))
         root.addView(bar)
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { isIndeterminate = true }
@@ -133,12 +139,12 @@ class QrActivity : DeviceActivity() {
 
     private fun home() {
         heading("Сканирование и обмен")
-        paragraph("Считайте QR с корпуса устройства или откройте изображение. Перед добавлением вы увидите все поля карточки.")
+        paragraph("Сканируйте метку камерой или откройте её изображение. Перед добавлением проверьте данные.")
         button("Сканировать камерой", true) { camera() }
         button("Открыть изображение QR") { imageFile.launch(arrayOf("image/*")) }
         button("Открыть JSON-файл") { jsonFile.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
         section("Создать метку")
-        paragraph("Выберите устройство в реестре и нажмите «QR-код» в меню записи. Открытый QR читается всеми, защищённый — сотрудниками с ключом организации.")
+        paragraph("В реестре откройте устройство и выберите «QR-код».")
         button("Ключи организации") { model.keys() }
     }
 
@@ -157,8 +163,8 @@ class QrActivity : DeviceActivity() {
                 setBackgroundColor(android.graphics.Color.WHITE); contentDescription = "QR-код " + d.name + ", " + d.inventoryNumber
             }, LinearLayout.LayoutParams(-1, dp(280)).apply { topMargin = dp(12); bottomMargin = dp(12) })
         }
-        paragraph(if (state.secure) "Для чтения нужен тот же ключ организации. Метка — снимок карточки; после изменения данных её нужно создать заново."
-            else "Все поля, включая ответственного и заметки, доступны любому сканеру. После изменения карточки метку нужно создать заново.")
+        paragraph(if (state.secure) "Для чтения нужен ключ организации. Создайте метку заново после изменения карточки."
+            else "Открытую метку может прочитать любой сканер. Создайте её заново после изменения карточки.")
         if (state.bitmap != null) button("Сохранить QR как PNG", true) { model.prepareOutput(true) }
         state.qrIssue?.let { paragraph(it) }
         button("Сохранить JSON-файл") { model.prepareOutput(false) }
@@ -168,7 +174,8 @@ class QrActivity : DeviceActivity() {
     private fun preview(state: QrState) {
         val d = state.device ?: return
         heading(d.name)
-        paragraph(if (state.secure) "Защищённый QR расшифрован. Проверьте данные перед сохранением." else "Открытый QR прочитан. Проверьте источник и данные перед сохранением.")
+        paragraph(if (state.secure) "Зашифрованная метка прочитана. Проверьте данные перед сохранением."
+            else "Открытая метка прочитана. Проверьте данные перед сохранением.")
         listOf("Инвентарный номер" to d.inventoryNumber, "Серийный номер" to d.serialNumber,
             "Тип" to d.category, "Организация" to d.organization, "Корпус" to d.building,
             "Кабинет / аудитория" to d.room, "Ответственный" to d.responsible,
@@ -200,7 +207,7 @@ class QrActivity : DeviceActivity() {
 
     private fun keys(state: QrState) {
         heading("Доступ к защищённым меткам")
-        paragraph("Передайте сотрудникам файл ключа под паролем, а пароль — отдельно. Ключи хранятся на этом телефоне. После удаления приложения восстановить доступ можно только из сохранённого файла.")
+        paragraph("Передайте сотруднику файл ключа, а пароль сообщите отдельно. Без сохранённого файла ключ не восстановить.")
         if (state.keys.isEmpty()) paragraph("Ключей пока нет.")
         state.keys.forEach { entry ->
             section(entry.label)
