@@ -1,15 +1,18 @@
 package ru.misis.devicemanager.data
 
-import org.w3c.dom.Element
+import android.util.Log
+import android.util.Xml
+import org.xmlpull.v1.XmlPullParser
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.ArrayDeque
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
-import javax.xml.XMLConstants
-import javax.xml.parsers.DocumentBuilderFactory
+
+private const val XLSX_MAIN_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 
 data class WorkbookHistory(
     val organization: String,
@@ -26,6 +29,26 @@ data class WorkbookHistory(
 data class DeviceWorkbook(val devices: List<Device>, val history: List<WorkbookHistory>)
 
 class DeviceXlsxException(message: String, cause: Throwable? = null) : Exception(message, cause)
+
+private data class XlsxElement(
+    val name: String,
+    val namespace: String?,
+    val attributes: Map<String, String>,
+    val children: MutableList<XlsxElement> = mutableListOf(),
+    val text: StringBuilder = StringBuilder(),
+) {
+    fun descendants(localName: String): List<XlsxElement> = buildList {
+        fun collect(parent: XlsxElement) {
+            parent.children.forEach { child ->
+                if (child.namespace == XLSX_MAIN_NS && child.name == localName) {
+                    add(child)
+                }
+                collect(child)
+            }
+        }
+        collect(this@XlsxElement)
+    }
+}
 
 /** Unformatted XLSX template used for round-trip export and import. */
 object DeviceXlsx {
@@ -45,11 +68,13 @@ object DeviceXlsx {
         "Старое значение", "Новое значение", "Дата события (мс)",
     )
     private val deviceHeaderIndex = deviceHeaders.withIndex().associate { it.value to it.index }
-    private const val MAIN_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    private const val MAIN_NS = XLSX_MAIN_NS
     private const val MAX_ARCHIVE_BYTES = 20 * 1024 * 1024
     private const val MAX_ENTRY_BYTES = 8 * 1024 * 1024
     private const val MAX_DEVICE_ROWS = 5_000
     private const val MAX_HISTORY_ROWS = 25_000
+    private const val MAX_XML_DEPTH = 64
+    private const val LOG_TAG = "DeviceXlsx"
     private const val INVALID_WORKBOOK_MESSAGE =
         "Не удалось прочитать XLSX. Проверьте файл или выберите таблицу, экспортированную из Device Manager."
 
@@ -96,8 +121,10 @@ object DeviceXlsx {
         try {
             return readWorkbook(input)
         } catch (error: DeviceXlsxException) {
+            Log.w(LOG_TAG, "XLSX validation failed (${error.javaClass.simpleName})")
             throw error
         } catch (error: Exception) {
+            Log.e(LOG_TAG, "XLSX parsing failed (${error.javaClass.simpleName})")
             throw DeviceXlsxException(INVALID_WORKBOOK_MESSAGE, error)
         }
     }
@@ -289,33 +316,31 @@ object DeviceXlsx {
 
     private fun readSharedStrings(bytes: ByteArray): List<String> {
         val document = parseXml(bytes)
-        val items = document.getElementsByTagNameNS(MAIN_NS, "si")
-        return (0 until items.length).map { index ->
-            val item = items.item(index) as Element
-            textNodes(item, "t").joinToString("")
+        requireWorkbook(document.namespace == MAIN_NS, "Структура XLSX-файла повреждена.")
+        return document.descendants("si").map { item ->
+            item.descendants("t").joinToString("") { it.text.toString() }
         }
     }
 
     private fun readRows(bytes: ByteArray, sharedStrings: List<String>, maxRows: Int): List<List<String>> {
         val document = parseXml(bytes)
-        val rowNodes = document.getElementsByTagNameNS(MAIN_NS, "row")
-        requireWorkbook(rowNodes.length <= maxRows + 1, "В таблице слишком много строк (максимум $maxRows).")
-        return (0 until rowNodes.length).map { rowIndex ->
-            val row = rowNodes.item(rowIndex) as Element
-            val cellNodes = row.getElementsByTagNameNS(MAIN_NS, "c")
+        requireWorkbook(document.namespace == MAIN_NS, "Лист XLSX имеет неизвестный формат.")
+        val rowNodes = document.descendants("row")
+        requireWorkbook(rowNodes.size <= maxRows + 1, "В таблице слишком много строк (максимум $maxRows).")
+        return rowNodes.mapIndexed { rowIndex, row ->
+            val cellNodes = row.children.filter { it.namespace == MAIN_NS && it.name == "c" }
             val cells = sortedMapOf<Int, String>()
-            for (cellIndex in 0 until cellNodes.length) {
-                val cell = cellNodes.item(cellIndex) as Element
-                if (cell.getElementsByTagNameNS(MAIN_NS, "f").length > 0) {
+            for (cell in cellNodes) {
+                if (cell.descendants("f").isNotEmpty()) {
                     fail("Формулы в XLSX не поддерживаются. Вставьте в ячейку готовое значение.")
                 }
-                val column = columnNumber(cell.getAttribute("r"))
-                cells[column] = when (cell.getAttribute("t")) {
-                    "inlineStr" -> textNodes(cell, "t").joinToString("")
-                    "s" -> cell.getElementsByTagNameNS(MAIN_NS, "v").item(0)?.textContent.orEmpty()
-                        .toIntOrNull()?.let(sharedStrings::getOrNull).orEmpty()
-                    "b" -> if (cell.getElementsByTagNameNS(MAIN_NS, "v").item(0)?.textContent == "1") "TRUE" else "FALSE"
-                    else -> cell.getElementsByTagNameNS(MAIN_NS, "v").item(0)?.textContent.orEmpty()
+                val column = columnNumber(cell.attributes["r"].orEmpty())
+                val rawValue = cell.descendants("v").firstOrNull()?.text?.toString().orEmpty()
+                cells[column] = when (cell.attributes["t"]) {
+                    "inlineStr" -> cell.descendants("t").joinToString("") { it.text.toString() }
+                    "s" -> rawValue.toIntOrNull()?.let(sharedStrings::getOrNull).orEmpty()
+                    "b" -> if (rawValue == "1") "TRUE" else "FALSE"
+                    else -> rawValue
                 }
             }
             val maxColumn = cells.keys.maxOrNull() ?: -1
@@ -323,27 +348,43 @@ object DeviceXlsx {
         }
     }
 
-    private fun parseXml(bytes: ByteArray) = DocumentBuilderFactory.newInstance().apply {
-        isNamespaceAware = true
-        // Android's XML factory on API 28 throws UnsupportedOperationException here.
-        // XInclude is disabled by default there; enable it only where the provider supports the switch.
-        try {
-            setXIncludeAware(false)
-        } catch (_: UnsupportedOperationException) {
-            // Keep the platform default (disabled).
+    private fun parseXml(bytes: ByteArray): XlsxElement {
+        val parser = Xml.newPullParser().apply {
+            setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true)
+            setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false)
+            setInput(ByteArrayInputStream(bytes), "UTF-8")
         }
-        isExpandEntityReferences = false
-        setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
-        setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
-        setFeature("http://xml.org/sax/features/external-general-entities", false)
-        setFeature("http://xml.org/sax/features/external-parameter-entities", false)
-        runCatching { setAttribute("http://javax.xml.XMLConstants/property/accessExternalDTD", "") }
-        runCatching { setAttribute("http://javax.xml.XMLConstants/property/accessExternalSchema", "") }
-    }.newDocumentBuilder().parse(ByteArrayInputStream(bytes))
-
-    private fun textNodes(parent: Element, name: String): List<String> {
-        val nodes = parent.getElementsByTagNameNS(MAIN_NS, name)
-        return (0 until nodes.length).map { nodes.item(it).textContent.orEmpty() }
+        val stack = ArrayDeque<XlsxElement>()
+        var root: XlsxElement? = null
+        while (true) {
+            when (parser.next()) {
+                XmlPullParser.START_TAG -> {
+                    requireWorkbook(stack.size < MAX_XML_DEPTH, "XML-файл имеет слишком большую глубину вложенности.")
+                    val attributes = buildMap {
+                        for (index in 0 until parser.attributeCount) {
+                            put(parser.getAttributeName(index), parser.getAttributeValue(index))
+                        }
+                    }
+                    val element = XlsxElement(parser.name, parser.namespace, attributes)
+                    if (stack.isEmpty()) {
+                        requireWorkbook(root == null, "В XLSX найдено несколько корневых элементов.")
+                        root = element
+                    } else {
+                        checkNotNull(stack.peekLast()).children += element
+                    }
+                    stack.addLast(element)
+                }
+                XmlPullParser.TEXT -> stack.peekLast()?.text?.append(parser.text.orEmpty())
+                XmlPullParser.END_TAG -> {
+                    requireWorkbook(stack.isNotEmpty(), "Структура XLSX-файла повреждена.")
+                    stack.removeLast()
+                }
+                XmlPullParser.DOCDECL -> fail("Документ XLSX не должен содержать DTD.")
+                XmlPullParser.END_DOCUMENT -> break
+            }
+        }
+        requireWorkbook(stack.isEmpty() && root != null, "Структура XLSX-файла повреждена.")
+        return checkNotNull(root)
     }
 
     private fun columnNumber(reference: String): Int {

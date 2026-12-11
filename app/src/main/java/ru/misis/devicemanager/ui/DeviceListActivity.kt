@@ -2,6 +2,7 @@ package ru.misis.devicemanager.ui
 
 import android.content.Intent
 import android.os.Bundle
+import android.util.Log
 import android.view.View
 import android.widget.*
 import androidx.activity.OnBackPressedCallback
@@ -393,7 +394,8 @@ class DeviceListActivity : DeviceActivity() {
                 Snackbar.make(findViewById(R.id.deviceRoot), getString(
                     R.string.import_xlsx_result, imported.added, imported.duplicates, imported.historyAdded,
                 ), Snackbar.LENGTH_LONG).show()
-            }.onFailure {
+            }.onFailure { error ->
+                Log.e("DeviceXlsx", "XLSX import transaction failed (${error.javaClass.simpleName})")
                 Snackbar.make(findViewById(R.id.deviceRoot), getString(R.string.import_xlsx_apply_error), Snackbar.LENGTH_LONG).show()
             }
         }

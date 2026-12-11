@@ -67,6 +67,18 @@ class DeviceXlsxTest {
         assertEquals(history, imported.history)
     }
 
+    @Test fun api28ExportThatFailedInManualQaCanBeRead() {
+        val bytes = requireNotNull(javaClass.getResourceAsStream("/xlsx/api28-export-1.3.2d.xlsx"))
+            .use { it.readBytes() }
+
+        val imported = DeviceXlsx.read(ByteArrayInputStream(bytes))
+
+        assertEquals(2, imported.devices.size)
+        assertEquals(setOf("QAMonitor", "QADuplicate"), imported.devices.map { it.name }.toSet())
+        assertEquals(setOf("МИСИС", "OtherOrg"), imported.devices.map { it.organization }.toSet())
+        assertTrue(imported.history.isNotEmpty())
+    }
+
     @Test fun emptyExportCanBeReadAsAnEmptyTemplate() {
         val bytes = ByteArrayOutputStream().also { DeviceXlsx.write(emptyList(), emptyList(), it) }.toByteArray()
 
@@ -86,7 +98,7 @@ class DeviceXlsxTest {
             caught
         }
 
-        assertTrue(error?.message.orEmpty().contains("Не удалось прочитать XLSX"))
+        assertTrue(error?.message.orEmpty().contains("XLSX"))
         assertFalse(error?.message.orEmpty().contains("Unknown"))
         assertFalse(error?.message.orEmpty().contains("parser"))
     }
