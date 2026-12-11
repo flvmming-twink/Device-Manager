@@ -2,7 +2,12 @@ package ru.misis.devicemanager.data
 
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.Until
 import com.google.android.gms.tasks.Tasks
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
@@ -18,6 +23,9 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import ru.misis.devicemanager.DeviceManagerApplication
+import ru.misis.devicemanager.R
+import ru.misis.devicemanager.ui.CloudConflictsActivity
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
@@ -164,6 +172,75 @@ class CloudConflictEmulatorTest {
         } finally {
             pair.close()
         }
+    }
+
+    @Test fun cancellingBothConflictDialogsKeepsLocalHistoryAndCloudWinner() = runBlocking {
+        val pair = createEditors()
+        var screen: CloudConflictsActivity? = null
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val app = instrumentation.targetContext.applicationContext as DeviceManagerApplication
+        val uiRepository = app.repository
+        try {
+            val loser = pair.createConflict("INV-505")
+            val sourceConflict = loser.repository.cloudConflicts().single()
+            val remoteSnapshotBefore = pair.serverDevices().documents.single().data
+
+            uiRepository.clearLocalDatabase()
+            val localInput = sourceConflict.localDevice.copy(id = 0, cloudId = null, cloudCreationToken = null)
+            val local = (uiRepository.save(localInput) as SaveResult.Saved).device
+            val pending = uiRepository.pendingCloudChanges().single()
+            assertEquals(sourceConflict.cloudId, pending.cloudId)
+            assertTrue(uiRepository.archiveCloudConflict(pending.cloudId, sourceConflict.remoteDevice))
+            uiRepository.applyCloudDevice(pending.cloudId, null, sourceConflict.remoteDevice)
+
+            val conflictBefore = uiRepository.cloudConflicts().single()
+            val candidateBefore = conflictBefore.localDevice
+            assertEquals(local.id, candidateBefore.id)
+            val localHistoryBefore = uiRepository.history(candidateBefore.id)
+            val sharedRowBefore = uiRepository.all().single { it.cloudId == conflictBefore.cloudId }
+            val intent = Intent(instrumentation.targetContext, CloudConflictsActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            screen = instrumentation.startActivitySync(intent) as CloudConflictsActivity
+            val ui = UiDevice.getInstance(instrumentation)
+            assertTrue(ui.wait(Until.hasObject(By.text(candidateBefore.name)), UI_TIMEOUT_MS))
+
+            ui.findObject(By.text(candidateBefore.name)).click()
+            assertTrue(ui.wait(Until.hasObject(By.text(app.getString(R.string.cloud_conflict_resolve_title))), UI_TIMEOUT_MS))
+            clickText(ui, app.getString(R.string.cancel))
+            assertTrue(ui.wait(Until.gone(By.text(app.getString(R.string.cloud_conflict_resolve_title))), UI_TIMEOUT_MS))
+            assertUnchangedConflict(uiRepository, candidateBefore, localHistoryBefore, sharedRowBefore)
+            assertEquals(remoteSnapshotBefore, pair.serverDevices().documents.single().data)
+
+            ui.findObject(By.text(candidateBefore.name)).click()
+            clickText(ui, app.getString(R.string.cloud_conflict_keep_remote))
+            assertTrue(ui.wait(Until.hasObject(By.text(app.getString(R.string.cloud_conflict_discard_title))), UI_TIMEOUT_MS))
+            clickText(ui, app.getString(R.string.cancel))
+            assertTrue(ui.wait(Until.gone(By.text(app.getString(R.string.cloud_conflict_discard_title))), UI_TIMEOUT_MS))
+            assertUnchangedConflict(uiRepository, candidateBefore, localHistoryBefore, sharedRowBefore)
+            assertEquals(remoteSnapshotBefore, pair.serverDevices().documents.single().data)
+        } finally {
+            screen?.let { activity -> instrumentation.runOnMainSync { activity.finish() } }
+            uiRepository.clearLocalDatabase()
+            pair.close()
+        }
+    }
+
+    private fun assertUnchangedConflict(
+        repository: DeviceRepository,
+        localBefore: Device,
+        historyBefore: List<DeviceHistory>,
+        sharedBefore: Device,
+    ) {
+        val conflict = repository.cloudConflicts().single()
+        assertEquals(localBefore, conflict.localDevice)
+        assertEquals(historyBefore, repository.history(localBefore.id))
+        assertEquals(sharedBefore, repository.all().single { it.cloudId == conflict.cloudId })
+    }
+
+    private fun clickText(ui: UiDevice, text: String) {
+        val control = ui.wait(Until.findObject(By.text(text)), UI_TIMEOUT_MS)
+        assertNotNull("Couldn't find UI text: $text", control)
+        control!!.click()
     }
 
     private suspend fun createEditors(): ClientPair {
@@ -338,5 +415,9 @@ class CloudConflictEmulatorTest {
         override fun getApplicationContext(): Context = this
         override fun getSharedPreferences(name: String, mode: Int) =
             super.getSharedPreferences("$namespace-$name", mode)
+    }
+
+    companion object {
+        private const val UI_TIMEOUT_MS = 10_000L
     }
 }

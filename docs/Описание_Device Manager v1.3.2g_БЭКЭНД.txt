@@ -1,0 +1,10 @@
+Device Manager 1.3.2g — backend и тестовая инфраструктура
+
+- Версия приложения: 1.3.2g, versionCode 19.
+- Добавлен runtime-набор для импорта XLSX: Unicode, пустые optional-поля, повторный импорт-дубликат, неверное обязательное поле и повреждённый XML.
+- В сценариях ошибок проверяется, что локальная база и история остаются без изменений.
+- Firebase-конфликтные тесты используют два отдельных клиента и demo project в Firebase Emulator Suite. Production project и production rules не задействованы.
+- UI cancel тест сравнивает локальный конфликт/историю и фактический серверный документ в эмуляторе.
+- Изолированный запуск и JUnit/raw отчёты описаны в `firebase/EMULATOR_TESTS.md`.
+- Результаты разработчика: API 28 instrumentation — 7 тестов, 0 failures/errors/skipped; unit — 55 тестов, 0 failures/errors/skipped.
+- Схема SQLite, QR, XLSX формат и Firestore rules не изменялись.

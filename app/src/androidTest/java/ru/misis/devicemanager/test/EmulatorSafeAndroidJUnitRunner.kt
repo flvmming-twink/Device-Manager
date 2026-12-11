@@ -1,11 +1,10 @@
 package ru.misis.devicemanager.test
 
-import android.app.Application
 import android.content.Context
 import androidx.test.runner.AndroidJUnitRunner
 
-/** Prevents the production Application from starting its configured cloud sync during emulator tests. */
+/** Supplies the real repository API while keeping the production cloud startup disabled in tests. */
 class EmulatorSafeAndroidJUnitRunner : AndroidJUnitRunner() {
-    override fun newApplication(cl: ClassLoader, appClass: String, context: Context): Application =
-        super.newApplication(cl, Application::class.java.name, context)
+    override fun newApplication(cl: ClassLoader, appClass: String, context: Context) =
+        super.newApplication(cl, EmulatorTestApplication::class.java.name, context)
 }

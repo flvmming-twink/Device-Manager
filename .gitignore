@@ -4,6 +4,7 @@ build/
 **/build/
 node_modules/
 firestore-debug.log
+hs_err_pid*.log
 
 # Local developer config
 local.properties
